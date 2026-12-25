@@ -1,0 +1,46 @@
+# Home Guard
+
+A home alarm that runs on your own machine. It watches the doors and windows you have in
+[Home Assistant](https://www.home-assistant.io), sounds a siren on your HomePods, and appears in
+Apple Home as a security system.
+
+```mermaid
+flowchart LR
+  S["Door and window sensors<br/>ecobee, Matter, Thread, Zigbee"] --> HA["Home Assistant<br/>(required)"]
+  HA --> C["Home Guard core"]
+  C --> W["Web app<br/>phones and tablets"]
+  C --> H["Apple Home<br/>arm, disarm, notifications"]
+  C --> P["HomePods<br/>beeps and siren"]
+```
+
+## What it does
+
+- **Arm** as Home, Away or Night, from the web app, the Home app or Siri. All three watch every door and
+  window; only the name differs.
+- **Countdown** when a door or window opens while armed. Disarm in time, or the siren starts.
+- **Disarm** with one tap on your own phone, or with a PIN on a shared screen such as a wall tablet.
+- **No motion sensors**, so pets and people at home don't set it off.
+
+## What you need
+
+- Home Assistant, with your door and window sensors in it
+- A machine that is always on, for the core: a NAS, a Raspberry Pi or a mini PC. The one running Home
+  Assistant is fine.
+- For Apple Home: an iPhone or iPad, and a home hub (HomePod or Apple TV) for use away from home
+- For the siren: a HomePod or another AirPlay speaker
+
+## Get started
+
+Follow [core/README.md](core/README.md). It covers installing the core, connecting Home Assistant and
+pairing your phone.
+
+**Status:** early version. Tested with Home Assistant and a simulated sensor; not yet with real sensors, the
+Home app or a HomePod. Don't rely on it as your only alarm.
+
+## Folders
+
+| Folder | What it is |
+| --- | --- |
+| `core/` | The alarm, its local API and the HomeKit accessory (TypeScript, Node.js) |
+| `core/web/` | The web app, served by the core (plain HTML and JavaScript, no build step) |
+| `app/` | An Expo (React Native) app. Paused, and behind the core; use the web app |

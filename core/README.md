@@ -1,0 +1,116 @@
+# Home Guard core
+
+The alarm itself, plus the web app it serves on port 8580. It reads doors and windows live from
+Home Assistant, which is required.
+
+```mermaid
+stateDiagram-v2
+  [*] --> Disarmed
+  Disarmed --> Leaving: arm
+  Leaving --> Armed: exit delay ends
+  Armed --> Countdown: a door or window opens
+  Countdown --> Alarm: countdown ends
+  Leaving --> Disarmed: disarm
+  Armed --> Disarmed: disarm
+  Countdown --> Disarmed: disarm
+  Alarm --> Disarmed: disarm
+```
+
+## 1. Install and start
+
+Run these in the `core/` folder. Run `init` only once: running it again replaces your settings.
+
+**Docker**, for Linux or a NAS:
+
+```bash
+docker compose build
+docker compose run --rm home-guard-core node dist/cli.js init
+docker compose up -d
+```
+
+No Home Assistant yet? `docker compose --profile with-ha up -d` starts it too, on port 8123.
+
+**Node.js 20 or newer**, for any machine:
+
+```bash
+npm install
+npm run cli -- init
+npm run dev
+```
+
+The commands below are written for Node.js. With Docker, replace `npm run cli --` with
+`docker compose run --rm home-guard-core node dist/cli.js`.
+
+## 2. Pair your phone
+
+```bash
+npm run cli -- add-device "My iPhone"              # your own phone: disarms with one tap
+npm run cli -- add-device "Hall iPad" --shared     # a shared screen: needs a PIN to disarm
+npm run cli -- add-user Alex 2468                  # a PIN for shared screens, 4 to 8 digits
+```
+
+`add-device` prints a link and a QR code. Open it on that device, on the same network as the core, then
+Share > Add to Home Screen. The link lets anyone who has it disarm the alarm, so keep it private.
+
+## 3. Connect Home Assistant
+
+1. In Home Assistant: your profile > Security > Long-lived access tokens > Create token.
+2. In the Home Guard web app, on your own phone: Settings > Home Assistant. Enter the address and the token.
+
+Every door, window, garage door and opening sensor is then found and watched
+(`binary_sensor` entities with those device classes). Switch one off in Settings > Doors and windows.
+
+<details>
+<summary>ecobee door and window sensors</summary>
+
+The ecobee cloud integration does not include them. Use Home Assistant's *HomeKit Device* integration,
+which is local. An ecobee pairs with one HomeKit controller at a time, so:
+
+1. Remove the ecobee from the Home app.
+2. On the thermostat, turn on HomeKit pairing.
+3. In Home Assistant: Settings > Devices & services, add the discovered ecobee with the code on its screen.
+4. To see it in the Home app again, add Home Assistant's *HomeKit Bridge* integration.
+
+Home Assistant in Docker on a Mac can't discover HomeKit devices. Run it in a virtual machine there.
+
+</details>
+
+## 4. Add it to Apple Home
+
+In the Home app: + > Add Accessory > More options > **Home Guard**, then enter the setup code. `init` prints the
+code, and so does the core each time it starts. Alarm notifications come from the Home app.
+
+## 5. Siren on HomePods (optional)
+
+Works with any AirPlay speaker. No Apple Music needed.
+
+1. In the Home app: Home Settings > Allow Speaker & TV Access > Everyone on this network.
+2. Without Docker, install [pyatv](https://pyatv.dev): `pip3 install pyatv`. The Docker image includes it.
+3. Find the speaker's identifier with `atvremote scan`
+   (Docker: `docker compose run --rm home-guard-core atvremote scan`).
+4. Add it: `npm run cli -- add-speaker "<identifier>" "Living room"`
+
+It beeps during the countdown and plays the siren at full volume during the alarm.
+
+## How it behaves
+
+- The countdown and exit delay are set in Settings > Alarm timing. A countdown of 0 starts the siren at once.
+- Openings while Leaving are ignored. A door already open when you arm is ignored until it closes.
+- If a sensor or Home Assistant stops responding, the web app shows a warning and the alarm stays quiet. If a
+  door is open when the connection returns while Armed, the countdown starts.
+- Five wrong PINs in 5 minutes block PIN entry for 1 minute.
+- A restart during a countdown resumes it.
+
+## Your data
+
+Everything private is in `core/data/`: settings, pairing links, the Home Assistant token, hashed PINs, the
+HomeKit pairing and history. Git ignores this folder. Back it up, and don't share it.
+
+The web app uses plain HTTP, so keep port 8580 on your home network and don't open it to the internet.
+
+## Develop
+
+```bash
+npm test
+npm run typecheck
+```

@@ -1,0 +1,21 @@
+# For Linux or a NAS (Synology Container Manager, Docker, ...).
+# network_mode host is required: HomeKit finds the core by mDNS (Bonjour) on the home network.
+services:
+  home-guard-core:
+    build: .
+    container_name: home-guard-core
+    network_mode: host
+    restart: unless-stopped
+    volumes:
+      - ./data:/data
+
+  # Only with: docker compose --profile with-ha up -d --build
+  homeassistant:
+    image: ghcr.io/home-assistant/home-assistant:stable
+    container_name: homeassistant
+    profiles: [with-ha]
+    network_mode: host
+    restart: unless-stopped
+    volumes:
+      - ./homeassistant:/config
+      - /etc/localtime:/etc/localtime:ro

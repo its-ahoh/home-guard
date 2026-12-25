@@ -1,0 +1,91 @@
+export type ArmMode = 'home' | 'away' | 'night';
+
+export type AlarmState = 'disarmed' | 'leaving' | 'armed' | 'countdown' | 'triggered';
+
+export type Snapshot = {
+  state: AlarmState;
+  /** Mode while leaving, armed, in countdown or triggered; null when disarmed. */
+  mode: ArmMode | null;
+  /** When the current timer (leaving or countdown) ends, ms since epoch. */
+  timerEndsAt: number | null;
+  /** Countdown length in use, seconds (from settings when armed). */
+  countdownSeconds: number;
+  /** Sensor that started the countdown. */
+  trippedBy: string | null;
+  /** Sensors that are open right now. */
+  openSensors: string[];
+  /** Sensors that were open when arming; ignored until they close. */
+  bypassedSensors: string[];
+  since: number;
+};
+
+export type HistoryEntry = {
+  at: number;
+  event:
+    | 'armed'
+    | 'disarmed'
+    | 'leaving'
+    | 'countdown'
+    | 'triggered'
+    | 'wrong_pin'
+    | 'sensor_open'
+    | 'sensor_closed'
+    | 'ha_offline'
+    | 'ha_online';
+  by?: string;
+  sensor?: string;
+  mode?: ArmMode;
+};
+
+export type ArmOptions = {
+  /** Seconds to leave before the system is armed. */
+  leaveSeconds?: number;
+  /** Seconds between a door or window opening and the alarm. */
+  countdownSeconds?: number;
+  by?: string;
+};
+
+/** A door or window found in Home Assistant. */
+export type Sensor = {
+  /** Home Assistant entity id, like binary_sensor.back_door. */
+  id: string;
+  name: string;
+  /** false: switched off in Settings. Watched when left out. */
+  watch?: boolean;
+};
+
+export type User = { name: string; pinHash: string };
+
+/**
+ * personal: someone's own phone, already behind Face ID or a passcode; disarms with one tap.
+ * shared: a screen anyone in the house can touch (wall iPad, ESP32 display); disarming needs a PIN.
+ */
+export type DeviceKind = 'personal' | 'shared';
+
+export type Device = { name: string; token: string; kind?: DeviceKind; pushToken?: string };
+
+export type Speaker = {
+  name: string;
+  /** From "atvremote scan". */
+  id: string;
+  /** IP address, to skip discovery (optional). */
+  address?: string;
+  /** Percent; defaults 100 for the alarm, 50 for the countdown beeps. */
+  alarmVolume?: number;
+  countdownVolume?: number;
+};
+
+export type Config = {
+  /** Shown in the Home app. */
+  name: string;
+  /** Set on the web app's Settings > Home Assistant page. */
+  homeAssistant?: { url: string; token: string };
+  sensors: Sensor[];
+  /** HomePods and AirPlay speakers that play the alarm. */
+  speakers?: Speaker[];
+  users: User[];
+  devices: Device[];
+  defaults: { leaveSeconds: number; countdownSeconds: number };
+  homekit: { username: string; pincode: string; port: number };
+  api: { port: number };
+};
