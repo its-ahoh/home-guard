@@ -122,6 +122,8 @@ It beeps during the countdown and plays the siren at full volume during the alar
 
 - The countdown and exit delay are set in Settings > Alarm timing. A countdown of 0 starts the siren at once.
 - Only Away has an exit delay. Home and Night arm at once.
+- Switching from Home or Night to Away starts the exit delay. On a shared screen it doesn't, because that would
+  pause the alarm without a PIN: disarm first, then arm Away.
 - Openings while Leaving are ignored. A door already open when you arm is ignored until it closes.
 - If a sensor or Home Assistant stops responding, the web app shows a warning and the alarm stays quiet. If a
   door is open when the connection returns while Armed, the countdown starts.

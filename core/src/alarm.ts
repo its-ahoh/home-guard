@@ -68,7 +68,8 @@ export class AlarmCore extends EventEmitter {
     const countdownSeconds = clampSeconds(opts.countdownSeconds ?? this.defaults.countdownSeconds);
     // People stay in with Home and Night, so only Away waits for them to leave.
     const leaveSeconds = clampSeconds(opts.leaveSeconds ?? (mode === 'away' ? this.defaults.leaveSeconds : 0));
-    if (state === 'armed' || (state === 'leaving' && leaveSeconds > 0)) {
+    const goingOut = state === 'armed' && mode === 'away' && this.snap.mode !== 'away' && leaveSeconds > 0;
+    if ((state === 'armed' && !goingOut) || (state === 'leaving' && leaveSeconds > 0)) {
       // Mode change: keep the current timer, take the new countdown length.
       this.set({ mode, countdownSeconds });
       this.log({ event: state === 'armed' ? 'armed' : 'leaving', mode, by: opts.by });

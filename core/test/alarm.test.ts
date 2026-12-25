@@ -164,3 +164,26 @@ test('switching from Away to Home while leaving arms at once', () => {
   advance(1);
   assert.equal(core.snapshot().state, 'triggered');
 });
+
+test('switching from Home to Away gives time to leave; Away again does not', () => {
+  const { core, advance } = setup();
+  core.arm('home');
+  core.arm('away');
+  assert.equal(core.snapshot().state, 'leaving');
+  core.sensorChanged('front-door', true);
+  core.sensorChanged('front-door', false);
+  advance(60);
+  assert.equal(core.snapshot().state, 'armed');
+  core.arm('away');
+  assert.equal(core.snapshot().state, 'armed');
+  core.arm('night');
+  assert.equal(core.snapshot().state, 'armed');
+});
+
+test('switching to Away without time to leave stays armed', () => {
+  const { core } = setup();
+  core.arm('home');
+  core.arm('away', { leaveSeconds: 0 });
+  assert.equal(core.snapshot().state, 'armed');
+  assert.equal(core.snapshot().mode, 'away');
+});

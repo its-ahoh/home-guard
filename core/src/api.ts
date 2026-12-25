@@ -70,7 +70,8 @@ export function startApi(
         if (!MODES.includes(body.mode)) return reply(res, 400, { error: 'mode must be home, away or night' });
         try {
           const snapshot = core.arm(body.mode, {
-            leaveSeconds: optionalNumber(body.leaveSeconds),
+            // Time to leave pauses the alarm. While armed, a shared screen can't pause it, as that needs a PIN.
+            leaveSeconds: device.kind === 'shared' && core.snapshot().state === 'armed' ? 0 : optionalNumber(body.leaveSeconds),
             countdownSeconds: optionalNumber(body.countdownSeconds),
             by: device.name,
           });
