@@ -18,14 +18,13 @@ stateDiagram-v2
 
 ## 1. Install and start
 
-Run these in the `core/` folder. Run `init` only once: running it again replaces your settings.
+Run these in the `core/` folder. The first start creates your settings. The `init` command replaces them with new
+ones, so use it only to start over.
 
 **Docker**, for Linux or a NAS:
 
 ```bash
-docker compose build
-docker compose run --rm home-guard-core node dist/cli.js init
-docker compose up -d
+docker compose up -d --build
 ```
 
 No Home Assistant yet? `docker compose --profile with-ha up -d` starts it too, on port 8123.
@@ -34,9 +33,22 @@ No Home Assistant yet? `docker compose --profile with-ha up -d` starts it too, o
 
 ```bash
 npm install
-npm run cli -- init
 npm run dev
 ```
+
+<details>
+<summary>Synology, without a command line</summary>
+
+Needs DSM 7.2 or newer with Container Manager.
+
+1. In File Station, copy the `core/` folder to `docker/home-guard`. Leave out `node_modules`, and create an empty
+   `data` folder in it: Container Manager doesn't create it.
+2. In Container Manager: Project > Create. Choose that folder and its `docker-compose.yml`, then finish the wizard.
+3. The setup code for Apple Home is in the container's log.
+4. For the commands below: open the container's terminal, launch it with the command `sh`, and type
+   `node dist/cli.js` in place of `npm run cli --`.
+
+</details>
 
 The commands below are written for Node.js. With Docker, replace `npm run cli --` with
 `docker compose run --rm home-guard-core node dist/cli.js`.
@@ -78,8 +90,8 @@ Home Assistant in Docker on a Mac can't discover HomeKit devices. Run it in a vi
 
 ## 4. Add it to Apple Home
 
-In the Home app: + > Add Accessory > More options > **Home Guard**, then enter the setup code. `init` prints the
-code, and so does the core each time it starts. Alarm notifications come from the Home app.
+In the Home app: + > Add Accessory > More options > **Home Guard**, then enter the setup code. The core
+prints it each time it starts. Alarm notifications come from the Home app.
 
 ## 5. Siren on HomePods (optional)
 

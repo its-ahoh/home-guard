@@ -15,6 +15,11 @@ export class Store {
     return join(this.dir, 'hap');
   }
 
+  /** First start: creates the settings. Never touches existing ones. */
+  ensureConfig(): void {
+    if (!existsSync(join(this.dir, 'config.json'))) this.saveConfig(newConfig());
+  }
+
   /** Reads the file again only when it changed, so what the CLI adds works without a restart. */
   loadConfig(): Config {
     const file = join(this.dir, 'config.json');

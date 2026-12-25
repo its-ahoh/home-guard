@@ -9,6 +9,7 @@ import { Store } from './store.js';
 import { Config } from './types.js';
 
 const store = new Store(process.env.HOME_GUARD_DATA ?? './data');
+store.ensureConfig();
 const getConfig = () => store.loadConfig();
 const setConfig = (c: Config) => {
   const before = getConfig().homeAssistant;
