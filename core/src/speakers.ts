@@ -17,7 +17,7 @@ type Sound = 'alarm' | 'countdown' | 'test';
  * Plays the alarm on HomePods and AirPlay speakers without Apple Music: it streams the
  * core's own sound files over AirPlay with pyatv's atvremote (https://pyatv.dev).
  *
- *   countdown -> a soft chime every 4 seconds, as a reminder to disarm    triggered -> siren at full volume, looped
+ *   countdown -> a soft chime every 2 seconds, as a reminder to disarm    triggered -> siren at full volume, looped
  *   anything else -> stop
  *
  * Needs on each HomePod's home: Home app > Home Settings > Allow Speaker & TV Access >

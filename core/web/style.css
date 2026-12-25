@@ -86,7 +86,8 @@ select.inline { border: none; background: transparent; color: var(--accent); fon
 .bar div { height: 100%; background: var(--count); transition: width 1s linear; }
 .what { display: flex; align-items: center; gap: 12px; background: #fff; border-radius: 16px; padding: 14px 16px; font-size: 16px; font-weight: 600; }
 .big-btn { margin-top: auto; height: 64px; border: none; border-radius: 18px; font-size: 20px; font-weight: 700; }
-.countdown .big-btn { background: var(--count); color: #fff; }
+.full.countdown { justify-content: center; }
+.countdown .big-btn { background: var(--count); color: #fff; margin-top: 0; }
 .alarm-screen { color: #fff; }
 .alarm-screen h1 { font-size: 40px; letter-spacing: .02em; text-align: center; }
 .alarm-screen .center { display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; color: #FEE2E2; }
