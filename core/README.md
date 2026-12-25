@@ -115,7 +115,7 @@ Works with any AirPlay speaker. No Apple Music needed.
 3. In the Home Guard web app, on your own phone: Settings > Siren and speakers. Switch on the speakers to use, then
    tap Test: it plays a soft chime, or says what is wrong.
 
-A soft chime plays during the countdown as a reminder to disarm. The core plays the siren at full volume during the alarm.
+A soft chime plays during the countdown as a reminder to disarm. The siren plays at full volume during the alarm.
 
 ## How it behaves
 

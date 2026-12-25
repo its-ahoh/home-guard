@@ -9,6 +9,8 @@ const SOUNDS = join(fileURLToPath(new URL('.', import.meta.url)), '..', 'sounds'
 /** Percent. Quiet, but heard in the same room. */
 const COUNTDOWN_VOLUME = 25;
 
+const RETRY_MS = 2_000;
+
 type Sound = 'alarm' | 'countdown' | 'test';
 
 /**
@@ -37,10 +39,14 @@ export function startSpeakers(core: AlarmCore, getConfig: () => Config): void {
     procs.push(proc);
     proc.stderr?.on('data', (d) => console.warn(`[speakers] ${speaker.id}: ${String(d).trim()}`));
     proc.on('error', (err) => console.warn(`[speakers] cannot run atvremote: ${err.message}. Install pyatv.`));
-    proc.on('exit', () => {
+    proc.on('exit', (code) => {
+      const stopped = !procs.includes(proc);
       procs = procs.filter((p) => p !== proc);
-      // Loop the sound for as long as the state lasts.
-      if (playing === sound) playOn(speaker, sound, volume);
+      if (stopped) return;
+      // Loop the sound for as long as the state lasts. Wait a little before trying again after a failure.
+      const again = () => playing === sound && playOn(speaker, sound, volume);
+      if (code === 0) again();
+      else setTimeout(again, RETRY_MS);
     });
   };
 
