@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { newConfig, Store } from './store.js';
+import { createSocket } from 'node:dgram';
 import { networkInterfaces } from 'node:os';
 import qrcode from 'qrcode-terminal';
 import { hashPin } from './pin.js';
@@ -56,7 +57,7 @@ switch (cmd) {
     const token = randomBytes(24).toString('base64url');
     c.devices = [...c.devices, { name, token, kind: shared ? 'shared' : 'personal' }];
     store.saveConfig(c);
-    const link = `http://${lanAddress()}:${c.api.port}/#pair=${token}`;
+    const link = `http://${await lanAddress()}:${c.api.port}/#pair=${token}`;
     console.log(`${name} (${shared ? 'shared, PIN to disarm' : 'personal, one-tap disarm'}).`);
     console.log(`Open this link on the device, or scan the QR code:\n${link}\n`);
     qrcode.generate(link, { small: true });
@@ -71,8 +72,24 @@ switch (cmd) {
     console.log('Commands: init, add-speaker, add-user, add-device, show');
 }
 
-/** First private IPv4 address, for the pairing link. */
-function lanAddress(): string {
+/**
+ * This machine's address on the home network, for the pairing link: the one it reaches other
+ * networks from. The first address in the list can belong to Docker on a NAS.
+ */
+async function lanAddress(): Promise<string> {
+  const socket = createSocket('udp4');
+  try {
+    // Connecting a UDP socket only picks a route. Nothing is sent. 192.0.2.1 is reserved for examples.
+    await new Promise<void>((resolve, reject) => {
+      socket.once('error', reject);
+      socket.connect(9, '192.0.2.1', resolve);
+    });
+    return socket.address().address;
+  } catch {
+    // No route out: use the first address there is.
+  } finally {
+    socket.close();
+  }
   for (const list of Object.values(networkInterfaces())) {
     for (const a of list ?? []) if (a.family === 'IPv4' && !a.internal) return a.address;
   }

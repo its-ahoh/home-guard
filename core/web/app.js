@@ -533,7 +533,7 @@ function setupScreen() {
   return `<div class="setup">
     <div class="top">${icon(SHIELD, 64, '#1D4ED8', 1.6)}<h1 style="font-size:26px">Set up Home Guard</h1></div>
     <ol class="card steps">
-      <li><span class="n">1</span><span>On the core, run <b>npm run cli -- add-device "Your name"</b>.</span></li>
+      <li><span class="n">1</span><span>On the core, run <b>npm run cli -- add-device "My phone"</b>. With Docker, run <b>node dist/cli.js add-device "My phone"</b> in the container's terminal.</span></li>
       <li><span class="n">2</span><span>Scan its QR code with this device's camera, or paste the link below.</span></li>
       <li><span class="n">3</span><span>Add this page to your Home Screen.</span></li>
     </ol>
