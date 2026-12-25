@@ -3,6 +3,9 @@ import { AlarmCore } from './alarm.js';
 import { qrSvg } from './qr.js';
 import { ArmMode, Config, Snapshot } from './types.js';
 
+/** Part of the notification on the phone, so it says what is going on. */
+const COUNTDOWN_NAME = 'Entry Countdown';
+
 const MODE_TO_HAP: Record<ArmMode, number> = {
   home: Characteristic.SecuritySystemTargetState.STAY_ARM,
   away: Characteristic.SecuritySystemTargetState.AWAY_ARM,
@@ -30,9 +33,15 @@ export function targetState(s: Snapshot): number {
   return s.state === 'disarmed' || !s.mode ? Characteristic.SecuritySystemTargetState.DISARM : MODE_TO_HAP[s.mode];
 }
 
+/** Open only while the entry countdown runs, never for a door that opens while disarmed. */
+export function countdownContact(s: Snapshot): number {
+  const { CONTACT_DETECTED, CONTACT_NOT_DETECTED } = Characteristic.ContactSensorState;
+  return s.state === 'countdown' ? CONTACT_NOT_DETECTED : CONTACT_DETECTED;
+}
+
 /**
  * Publishes one HomeKit bridge with a Security System accessory: arm and disarm from the
- * Home app, Siri and automations. Doors and windows come from Home Assistant (sensors.ts).
+ * Home app, Siri and automations. A second accessory lets the Home app announce the countdown. Doors and windows come from Home Assistant (sensors.ts).
  */
 export function startHomeKit(core: AlarmCore, config: Config, hapDir: string): Bridge {
   HAPStorage.setCustomStoragePath(hapDir);
@@ -61,12 +70,19 @@ export function startHomeKit(core: AlarmCore, config: Config, hapDir: string): B
       }
     });
 
+  // HomeKit's security system has no countdown, so the Home app can't tell anyone about it. This
+  // sensor opens only while the countdown runs, and the Home app can send a notification for that.
+  const entry = new Accessory(COUNTDOWN_NAME, uuid.generate('home-guard.entry-countdown'));
+  const contact = entry.addService(Service.ContactSensor, COUNTDOWN_NAME).getCharacteristic(Characteristic.ContactSensorState);
+  contact.onGet(() => countdownContact(core.snapshot()));
+
   core.on('change', (s: Snapshot) => {
+    contact.updateValue(countdownContact(s));
     security.updateCharacteristic(Characteristic.SecuritySystemCurrentState, currentState(s));
     security.updateCharacteristic(Characteristic.SecuritySystemTargetState, targetState(s));
   });
 
-  bridge.addBridgedAccessories([alarm]);
+  bridge.addBridgedAccessories([alarm, entry]);
   void bridge.publish({
     username: config.homekit.username,
     pincode: config.homekit.pincode,

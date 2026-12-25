@@ -110,7 +110,14 @@ Home Assistant in Docker on a Mac can't discover HomeKit devices. Run it in a vi
 ## 4. Add it to Apple Home
 
 On your own phone, open Settings > Apple Home in the web app and scan its code in the Home app: + > Add Accessory.
-Then arm and disarm from the Home app or with Siri. Alarm notifications come from the Home app.
+Then arm and disarm from the Home app or with Siri. This also works away from home if
+you have a home hub (HomePod or Apple TV).
+
+For alerts on your phone, turn on notifications in the Home app for both accessories:
+
+- **Entry Countdown** opens when a door or window opens while armed, so you can disarm in time. It stays closed when
+  the alarm is off.
+- **Home Guard** tells you when the alarm goes off.
 
 ## 5. Siren on HomePods (optional)
 
