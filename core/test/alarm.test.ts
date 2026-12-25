@@ -141,3 +141,26 @@ test('new default times apply from the next arm', () => {
   advance(10);
   assert.equal(core.snapshot().state, 'triggered');
 });
+
+test('only Away waits for people to leave; Home and Night arm at once', () => {
+  for (const [mode, state] of [['away', 'leaving'], ['home', 'armed'], ['night', 'armed']] as const) {
+    const { core } = setup();
+    core.arm(mode);
+    assert.equal(core.snapshot().state, state, mode);
+  }
+});
+
+test('switching from Away to Home while leaving arms at once', () => {
+  const { core, advance } = setup();
+  core.arm('away');
+  advance(10);
+  core.arm('home');
+  assert.equal(core.snapshot().state, 'armed');
+  assert.equal(core.snapshot().timerEndsAt, null);
+  core.sensorChanged('front-door', true);
+  assert.equal(core.snapshot().state, 'countdown');
+  advance(29);
+  assert.equal(core.snapshot().state, 'countdown');
+  advance(1);
+  assert.equal(core.snapshot().state, 'triggered');
+});

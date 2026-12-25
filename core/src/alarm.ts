@@ -21,6 +21,7 @@ const MAX_SECONDS = 600;
  * its events and call its methods. Same rules as the "How the core works" diagram:
  *
  *   disarmed -arm-> leaving -time to leave ends-> armed -door/window opens-> countdown
+ *   (only Away has a time to leave; Home and Night go straight to armed)
  *   countdown -countdown ends-> triggered;   any state -disarm-> disarmed
  *
  * Events: 'change' (Snapshot) on every state change, 'history' (HistoryEntry).
@@ -65,19 +66,21 @@ export class AlarmCore extends EventEmitter {
       throw new Error('Disarm first: the alarm is going off or counting down');
     }
     const countdownSeconds = clampSeconds(opts.countdownSeconds ?? this.defaults.countdownSeconds);
-    if (state === 'armed' || state === 'leaving') {
+    // People stay in with Home and Night, so only Away waits for them to leave.
+    const leaveSeconds = clampSeconds(opts.leaveSeconds ?? (mode === 'away' ? this.defaults.leaveSeconds : 0));
+    if (state === 'armed' || (state === 'leaving' && leaveSeconds > 0)) {
       // Mode change: keep the current timer, take the new countdown length.
       this.set({ mode, countdownSeconds });
       this.log({ event: state === 'armed' ? 'armed' : 'leaving', mode, by: opts.by });
       return this.snapshot();
     }
-    const leaveSeconds = clampSeconds(opts.leaveSeconds ?? this.defaults.leaveSeconds);
     const bypassedSensors = [...this.snap.openSensors];
     if (leaveSeconds > 0) {
       this.set({ state: 'leaving', mode, countdownSeconds, bypassedSensors, trippedBy: null });
       this.startTimer(leaveSeconds, () => this.becomeArmed());
       this.log({ event: 'leaving', mode, by: opts.by });
     } else {
+      this.clearTimer(); // set when switching from Away while leaving
       this.set({ state: 'armed', mode, countdownSeconds, bypassedSensors, trippedBy: null, timerEndsAt: null });
       this.log({ event: 'armed', mode, by: opts.by });
     }

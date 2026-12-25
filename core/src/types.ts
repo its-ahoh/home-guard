@@ -38,7 +38,7 @@ export type HistoryEntry = {
 };
 
 export type ArmOptions = {
-  /** Seconds to leave before the system is armed. */
+  /** Seconds to leave before the system is armed. Default: the exit delay for Away, 0 for Home and Night. */
   leaveSeconds?: number;
   /** Seconds between a door or window opening and the alarm. */
   countdownSeconds?: number;

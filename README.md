@@ -16,7 +16,7 @@ flowchart LR
 ## What it does
 
 - **Arm** as Home, Away or Night, from the web app, the Home app or Siri. All three watch every door and
-  window; only the name differs.
+  window. Away gives you time to leave first; Home and Night arm at once.
 - **Countdown** when a door or window opens while armed. Disarm in time, or the siren starts.
 - **Disarm** with one tap on your own phone, or with a PIN on a shared screen such as a wall tablet.
 - **No motion sensors**, so pets and people at home don't set it off.

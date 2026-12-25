@@ -6,7 +6,8 @@ Home Assistant, which is required.
 ```mermaid
 stateDiagram-v2
   [*] --> Disarmed
-  Disarmed --> Leaving: arm
+  Disarmed --> Leaving: arm Away
+  Disarmed --> Armed: arm Home or Night
   Leaving --> Armed: exit delay ends
   Armed --> Countdown: a door or window opens
   Countdown --> Alarm: countdown ends
@@ -47,6 +48,18 @@ Needs DSM 7.2 or newer with Container Manager.
 3. The setup code for Apple Home is in the container's log.
 4. For the commands below: open the container's terminal, launch it with the command `sh`, and type
    `node dist/cli.js` in place of `npm run cli --`.
+
+</details>
+
+<details>
+<summary>Update on a Synology</summary>
+
+Your settings and pairings are in `data`. Keep that folder.
+
+1. In Container Manager: Project > your project > Action > Stop.
+2. In File Station, make a copy of `data`, then copy the new files over the old ones and choose to overwrite. Don't
+   do this in Finder on a Mac: it can replace the whole folder, `data` included.
+3. Back in the project: Action > Build.
 
 </details>
 
@@ -108,6 +121,7 @@ It beeps during the countdown and plays the siren at full volume during the alar
 ## How it behaves
 
 - The countdown and exit delay are set in Settings > Alarm timing. A countdown of 0 starts the siren at once.
+- Only Away has an exit delay. Home and Night arm at once.
 - Openings while Leaving are ignored. A door already open when you arm is ignored until it closes.
 - If a sensor or Home Assistant stops responding, the web app shows a warning and the alarm stays quiet. If a
   door is open when the connection returns while Armed, the countdown starts.

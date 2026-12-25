@@ -474,7 +474,7 @@ function settingsPage(r) {
         .join('')}</select>`;
     return `${back}<h1>Alarm timing</h1><div class="card">
       <div class="row"><span class="title">Entry countdown</span>${select('countdownSeconds', st.defaults.countdownSeconds)}</div>
-      <div class="row"><span class="title">Exit delay</span>${select('leaveSeconds', st.defaults.leaveSeconds)}</div></div>`;
+      <div class="row"><span class="title">Exit delay (Away only)</span>${select('leaveSeconds', st.defaults.leaveSeconds)}</div></div>`;
   }
   if (r === '/settings/speakers') {
     const rows = st.speakers.map((n) => `<div class="row"><span class="title">${esc(n)}</span></div>`).join('');
