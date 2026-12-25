@@ -1,4 +1,4 @@
-export type ArmMode = 'home' | 'away' | 'night';
+export type ArmMode = 'home' | 'away';
 
 export type AlarmState = 'disarmed' | 'leaving' | 'armed' | 'countdown' | 'triggered';
 
@@ -38,7 +38,7 @@ export type HistoryEntry = {
 };
 
 export type ArmOptions = {
-  /** Seconds to leave before the system is armed. Default: the exit delay for Away, 0 for Home and Night. */
+  /** Seconds to leave before the system is armed. Default: the exit delay for Away, 0 for Home. */
   leaveSeconds?: number;
   /** Seconds between a door or window opening and the alarm. */
   countdownSeconds?: number;
@@ -70,7 +70,7 @@ export type Speaker = {
   id: string;
   /** IP address, to skip discovery (optional). */
   address?: string;
-  /** Percent; defaults 100 for the alarm, 50 for the countdown beeps. */
+  /** Percent; defaults 100 for the alarm, 25 for the countdown chime. */
   alarmVolume?: number;
   countdownVolume?: number;
 };

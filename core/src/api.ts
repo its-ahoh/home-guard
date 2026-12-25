@@ -6,10 +6,11 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { AlarmCore, clampSeconds } from './alarm.js';
 import { checkAccess, normalizeUrl } from './homeassistant.js';
 import { HomeAssistantSensors } from './sensors.js';
+import { findSpeakers, playProblem, testSpeaker } from './speakers.js';
 import { Store } from './store.js';
 import { ArmMode, Config, Device, HistoryEntry, Snapshot } from './types.js';
 
-const MODES: ArmMode[] = ['home', 'away', 'night'];
+const MODES: ArmMode[] = ['home', 'away'];
 const LOCKOUT_AFTER = 5; // wrong PINs within 5 minutes
 const LOCKOUT_MS = 60_000;
 
@@ -24,6 +25,9 @@ const LOCKOUT_MS = 60_000;
  *   PUT  /api/settings { leaveSeconds?, countdownSeconds? }
  *   PUT  /api/home-assistant { url, token }   -> checked before it is saved; personal devices only
  *   PUT  /api/sensors { id, watch }           -> while disarmed; personal devices only
+ *   GET  /api/speakers              -> [{ id, name, on, found }], searches the network; personal devices only
+ *   PUT  /api/speakers { id, name, on }       -> personal devices only
+ *   POST /api/speakers/test { id }  -> chime on a chosen speaker, 502 if it fails; personal devices only
  *   GET  /api/history?limit=100     -> newest first
  *   POST /api/push-token { pushToken }
  *   WS   /api/events?token=...      -> { type: 'state', snapshot } | { type: 'history', entry }
@@ -67,7 +71,7 @@ export function startApi(
 
       if (req.method === 'POST' && url.pathname === '/api/arm') {
         const body = await readJson(req);
-        if (!MODES.includes(body.mode)) return reply(res, 400, { error: 'mode must be home, away or night' });
+        if (!MODES.includes(body.mode)) return reply(res, 400, { error: 'mode must be home or away' });
         try {
           const snapshot = core.arm(body.mode, {
             // Time to leave pauses the alarm. While armed, a shared screen can't pause it, as that needs a PIN.
@@ -136,6 +140,43 @@ export function startApi(
           setConfig({ ...getConfig(), homeAssistant: access });
         }
         return reply(res, 200, stateBody(core.snapshot(), device));
+      }
+
+      if (url.pathname === '/api/speakers' || url.pathname === '/api/speakers/test') {
+        if (device.kind === 'shared') return reply(res, 403, { error: 'Change this on your own phone' });
+        const chosen = () => getConfig().speakers ?? [];
+        if (req.method === 'GET' && url.pathname === '/api/speakers') {
+          const found = await findSpeakers().catch((err: Error) => {
+            console.warn(`[speakers] search: ${err.message}`);
+            throw new Error(/ENOENT/.test(err.message) ? playProblem(err.message) : 'Could not search for speakers');
+          });
+          const on = new Set(chosen().map((s) => s.id));
+          const foundIds = new Set(found.map((s) => s.id));
+          return reply(res, 200, [
+            ...found.map((s) => ({ ...s, on: on.has(s.id), found: true })),
+            ...chosen().filter((s) => !foundIds.has(s.id)).map((s) => ({ id: s.id, name: s.name, on: true, found: false })),
+          ]);
+        }
+        const body = await readJson(req);
+        const id = String(body.id ?? '');
+        if (req.method === 'PUT' && url.pathname === '/api/speakers') {
+          if (!id) return reply(res, 400, { error: 'Unknown speaker' });
+          const known = chosen().find((s) => s.id === id);
+          const others = chosen().filter((s) => s.id !== id);
+          setConfig({ ...getConfig(), speakers: body.on ? [...others, known ?? { id, name: String(body.name ?? id) }] : others });
+          return reply(res, 200, settingsBody(getConfig()));
+        }
+        if (req.method === 'POST' && url.pathname === '/api/speakers/test') {
+          const speaker = chosen().find((s) => s.id === id);
+          if (!speaker) return reply(res, 404, { error: 'Switch the speaker on first' });
+          if (['countdown', 'triggered'].includes(core.snapshot().state)) return reply(res, 409, { error: 'Disarm first' });
+          try {
+            await testSpeaker(speaker);
+          } catch (err) {
+            return reply(res, 502, { error: (err as Error).message });
+          }
+          return reply(res, 204, null);
+        }
       }
 
       if (req.method === 'GET' && url.pathname === '/api/history') {

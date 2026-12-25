@@ -5,14 +5,14 @@ import { ArmMode, Config, Snapshot } from './types.js';
 const MODE_TO_HAP: Record<ArmMode, number> = {
   home: Characteristic.SecuritySystemTargetState.STAY_ARM,
   away: Characteristic.SecuritySystemTargetState.AWAY_ARM,
-  night: Characteristic.SecuritySystemTargetState.NIGHT_ARM,
 };
 
 function hapToMode(value: number): ArmMode | null {
   switch (value) {
     case Characteristic.SecuritySystemTargetState.STAY_ARM: return 'home';
+    // Not offered, but if it ever arrives it must never disarm.
+    case Characteristic.SecuritySystemTargetState.NIGHT_ARM: return 'home';
     case Characteristic.SecuritySystemTargetState.AWAY_ARM: return 'away';
-    case Characteristic.SecuritySystemTargetState.NIGHT_ARM: return 'night';
     default: return null;
   }
 }
@@ -39,9 +39,15 @@ export function startHomeKit(core: AlarmCore, config: Config, hapDir: string): B
 
   const alarm = new Accessory(config.name, uuid.generate('home-guard.alarm'));
   const security = alarm.addService(Service.SecuritySystem, config.name);
-  security.getCharacteristic(Characteristic.SecuritySystemCurrentState).onGet(() => currentState(core.snapshot()));
+  const { STAY_ARM, AWAY_ARM, DISARM } = Characteristic.SecuritySystemTargetState;
+  const { DISARMED, ALARM_TRIGGERED } = Characteristic.SecuritySystemCurrentState;
+  security
+    .getCharacteristic(Characteristic.SecuritySystemCurrentState)
+    .setProps({ validValues: [STAY_ARM, AWAY_ARM, DISARMED, ALARM_TRIGGERED] })
+    .onGet(() => currentState(core.snapshot()));
   security
     .getCharacteristic(Characteristic.SecuritySystemTargetState)
+    .setProps({ validValues: [STAY_ARM, AWAY_ARM, DISARM] }) // no Night in the Home app
     .onGet(() => targetState(core.snapshot()))
     .onSet((value: CharacteristicValue) => {
       const mode = hapToMode(Number(value));

@@ -40,7 +40,11 @@ export class Store {
 
   loadState(): Snapshot | undefined {
     const file = join(this.dir, 'state.json');
-    return existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as Snapshot) : undefined;
+    if (!existsSync(file)) return undefined;
+    const state = JSON.parse(readFileSync(file, 'utf8')) as Snapshot;
+    // Older versions had a Night mode. It did the same as Home.
+    if ((state.mode as string) === 'night') state.mode = 'home';
+    return state;
   }
 
   saveState(snapshot: Snapshot): void {

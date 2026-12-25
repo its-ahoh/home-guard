@@ -10,13 +10,13 @@ flowchart LR
   HA --> C["Home Guard core"]
   C --> W["Web app<br/>phones and tablets"]
   C --> H["Apple Home<br/>arm, disarm, notifications"]
-  C --> P["HomePods<br/>beeps and siren"]
+  C --> P["HomePods<br/>chime and siren"]
 ```
 
 ## What it does
 
-- **Arm** as Home, Away or Night, from the web app, the Home app or Siri. All three watch every door and
-  window. Away gives you time to leave first; Home and Night arm at once.
+- **Arm** as Home or Away, from the web app, the Home app or Siri. Both watch every door and
+  window. Away gives you time to leave first; Home arms at once.
 - **Countdown** when a door or window opens while armed. Disarm in time, or the siren starts.
 - **Disarm** with one tap on your own phone, or with a PIN on a shared screen such as a wall tablet.
 - **No motion sensors**, so pets and people at home don't set it off.

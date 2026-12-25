@@ -7,7 +7,7 @@ Home Assistant, which is required.
 stateDiagram-v2
   [*] --> Disarmed
   Disarmed --> Leaving: arm Away
-  Disarmed --> Armed: arm Home or Night
+  Disarmed --> Armed: arm Home
   Leaving --> Armed: exit delay ends
   Armed --> Countdown: a door or window opens
   Countdown --> Alarm: countdown ends
@@ -112,17 +112,16 @@ Works with any AirPlay speaker. No Apple Music needed.
 
 1. In the Home app: Home Settings > Allow Speaker & TV Access > Everyone on this network.
 2. Without Docker, install [pyatv](https://pyatv.dev): `pip3 install pyatv`. The Docker image includes it.
-3. Find the speaker's identifier with `atvremote scan`
-   (Docker: `docker compose run --rm home-guard-core atvremote scan`).
-4. Add it: `npm run cli -- add-speaker "<identifier>" "Living room"`
+3. In the Home Guard web app, on your own phone: Settings > Siren and speakers. Switch on the speakers to use, then
+   tap Test: it plays a soft chime, or says what is wrong.
 
-It beeps during the countdown and plays the siren at full volume during the alarm.
+A soft chime plays during the countdown as a reminder to disarm. The core plays the siren at full volume during the alarm.
 
 ## How it behaves
 
 - The countdown and exit delay are set in Settings > Alarm timing. A countdown of 0 starts the siren at once.
-- Only Away has an exit delay. Home and Night arm at once.
-- Switching from Home or Night to Away starts the exit delay. On a shared screen it doesn't, because that would
+- Only Away has an exit delay. Home arms at once.
+- Switching from Home to Away starts the exit delay. On a shared screen it doesn't, because that would
   pause the alarm without a PIN: disarm first, then arm Away.
 - Openings while Leaving are ignored. A door already open when you arm is ignored until it closes.
 - If a sensor or Home Assistant stops responding, the web app shows a warning and the alarm stays quiet. If a

@@ -79,7 +79,7 @@ test('any door or window starts the chosen countdown, then the alarm', () => {
 
 test('a countdown of 0 triggers at once', () => {
   const { core } = setup();
-  core.arm('night', { leaveSeconds: 0, countdownSeconds: 0 });
+  core.arm('home', { leaveSeconds: 0, countdownSeconds: 0 });
   core.sensorChanged('back-door', true);
   assert.equal(core.snapshot().state, 'triggered');
 });
@@ -142,8 +142,8 @@ test('new default times apply from the next arm', () => {
   assert.equal(core.snapshot().state, 'triggered');
 });
 
-test('only Away waits for people to leave; Home and Night arm at once', () => {
-  for (const [mode, state] of [['away', 'leaving'], ['home', 'armed'], ['night', 'armed']] as const) {
+test('only Away waits for people to leave; Home arms at once', () => {
+  for (const [mode, state] of [['away', 'leaving'], ['home', 'armed']] as const) {
     const { core } = setup();
     core.arm(mode);
     assert.equal(core.snapshot().state, state, mode);
@@ -176,7 +176,7 @@ test('switching from Home to Away gives time to leave; Away again does not', () 
   assert.equal(core.snapshot().state, 'armed');
   core.arm('away');
   assert.equal(core.snapshot().state, 'armed');
-  core.arm('night');
+  core.arm('home');
   assert.equal(core.snapshot().state, 'armed');
 });
 

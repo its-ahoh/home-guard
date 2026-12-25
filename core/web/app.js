@@ -6,7 +6,6 @@ const TOKEN_KEY = 'homeGuard.token';
 const MODES = [
   { id: 'home', label: 'Home', icon: 'M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z' },
   { id: 'away', label: 'Away', icon: 'M14 4h5v16h-5 M10 8l-4 4 4 4 M6 12h10' },
-  { id: 'night', label: 'Night', icon: 'M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z' },
 ];
 const SECOND_CHOICES = [0, 15, 30, 45, 60, 90, 120, 180];
 const GEAR =
@@ -29,6 +28,8 @@ const app = {
   history: null,
   historyFilter: 'all',
   settings: null,
+  speakers: null, // { list, error }; null = not searched yet
+  speakerTests: {}, // id -> 'busy' | 'played' | what went wrong
   pin: '',
   pinError: '',
   pinFor: null, // 'disarm' while a shared screen is asking for a PIN outside countdown/alarm
@@ -55,7 +56,8 @@ const icon = (d, size = 24, color = 'currentColor', width = 1.8) =>
     .join('')}</svg>`;
 const chevron = `<span class="chev">${icon('M9 6l6 6-6 6', 18, '#9CA3AF', 2)}</span>`;
 const sensorName = (id) => app.sensors.find((s) => s.id === id)?.name ?? id;
-const modeLabel = (m) => MODES.find((x) => x.id === m)?.label ?? '';
+// Old history can still say "night", a mode that is gone.
+const modeLabel = (m) => MODES.find((x) => x.id === m)?.label ?? (m === 'night' ? 'Night' : '');
 const now = () => Date.now() + app.clockOffset;
 const secondsLeft = () => (app.snapshot?.timerEndsAt ? Math.max(0, Math.ceil((app.snapshot.timerEndsAt - now()) / 1000)) : 0);
 const fmtTime = (t) => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
@@ -228,6 +230,42 @@ async function setWatch(id, watch) {
     applyState(await api('/api/sensors', { method: 'PUT', body: JSON.stringify({ id, watch }) }));
   } catch (err) {
     alertLater(err.message);
+  }
+  render();
+}
+
+async function loadSpeakers() {
+  app.speakers = { list: null, error: '' };
+  app.speakerTests = {};
+  const mine = app.speakers;
+  try {
+    mine.list = await api('/api/speakers');
+  } catch (err) {
+    mine.error = err.message;
+  }
+  render();
+}
+
+async function setSpeaker(id, on) {
+  const speaker = app.speakers.list.find((s) => s.id === id);
+  try {
+    app.settings = await api('/api/speakers', { method: 'PUT', body: JSON.stringify({ id, name: speaker.name, on }) });
+    speaker.on = on;
+    delete app.speakerTests[id];
+  } catch (err) {
+    alertLater(err.message);
+  }
+  render();
+}
+
+async function testSpeaker(id) {
+  app.speakerTests[id] = 'busy';
+  render();
+  try {
+    await api('/api/speakers/test', { method: 'POST', body: JSON.stringify({ id }) });
+    app.speakerTests[id] = 'played';
+  } catch (err) {
+    app.speakerTests[id] = err.message;
   }
   render();
 }
@@ -477,8 +515,23 @@ function settingsPage(r) {
       <div class="row"><span class="title">Exit delay (Away only)</span>${select('leaveSeconds', st.defaults.leaveSeconds)}</div></div>`;
   }
   if (r === '/settings/speakers') {
-    const rows = st.speakers.map((n) => `<div class="row"><span class="title">${esc(n)}</span></div>`).join('');
-    return `${back}<h1>Siren and speakers</h1><div class="card">${rows || '<div class="row"><span class="sub">No speakers</span></div>'}</div>`;
+    const note = (text) => `<div class="row"><span class="sub">${esc(text)}</span></div>`;
+    const page = (rows) => `${back}<h1>Siren and speakers</h1><div class="card">${rows}</div>`;
+    if (isShared()) return page(st.speakers.map((n) => `<div class="row"><span class="title">${esc(n)}</span></div>`).join('') || note('No speakers'));
+    if (!app.speakers) loadSpeakers();
+    const { list, error } = app.speakers;
+    if (error) return page(note(error));
+    if (!list) return page(note('Looking for speakers…'));
+    const rows = list
+      .map((s) => {
+        const test = app.speakerTests[s.id];
+        const sub = test === 'busy' ? 'Playing…' : test === 'played' ? 'Played' : test || (s.found ? '' : 'Not found on the network');
+        return `<div class="row"><span class="grow"><span class="title">${esc(s.name)}</span>${sub ? `<span class="sub">${esc(sub)}</span>` : ''}</span>
+          ${s.on ? `<button class="chip" data-test-speaker="${esc(s.id)}" ${test === 'busy' ? 'disabled' : ''}>Test</button>` : ''}
+          <input type="checkbox" class="switch" data-speaker="${esc(s.id)}" aria-label="${esc(s.name)}" ${s.on ? 'checked' : ''}></div>`;
+      })
+      .join('');
+    return page(rows || note('No speakers found'));
   }
   if (r === '/settings/people') {
     const devices = st.devices
@@ -551,6 +604,7 @@ $app.addEventListener('click', (e) => {
   if (!t) return;
   if (t.dataset.arm) arm(t.dataset.arm);
   else if ('disarm' in t.dataset) disarm();
+  else if (t.dataset.testSpeaker) testSpeaker(t.dataset.testSpeaker);
   else if (t.dataset.key) pressKey(t.dataset.key);
   else if ('pinOk' in t.dataset) submitPin();
   else if ('cancelPin' in t.dataset) {
@@ -568,6 +622,8 @@ $app.addEventListener('change', (e) => {
   if (key) saveTiming(key, e.target.value);
   const sensor = e.target.dataset?.watch;
   if (sensor) setWatch(sensor, e.target.checked);
+  const speaker = e.target.dataset?.speaker;
+  if (speaker) setSpeaker(speaker, e.target.checked);
 });
 
 $app.addEventListener('input', (e) => {
@@ -595,6 +651,7 @@ window.addEventListener('hashchange', () => {
   const r = route();
   if (r === '/history') app.history = null;
   if (r.startsWith('/settings')) app.settings = null;
+  if (r === '/settings/speakers') app.speakers = null;
   render();
 });
 

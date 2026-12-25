@@ -21,7 +21,7 @@ const MAX_SECONDS = 600;
  * its events and call its methods. Same rules as the "How the core works" diagram:
  *
  *   disarmed -arm-> leaving -time to leave ends-> armed -door/window opens-> countdown
- *   (only Away has a time to leave; Home and Night go straight to armed)
+ *   (only Away has a time to leave; Home goes straight to armed)
  *   countdown -countdown ends-> triggered;   any state -disarm-> disarmed
  *
  * Events: 'change' (Snapshot) on every state change, 'history' (HistoryEntry).
@@ -66,7 +66,7 @@ export class AlarmCore extends EventEmitter {
       throw new Error('Disarm first: the alarm is going off or counting down');
     }
     const countdownSeconds = clampSeconds(opts.countdownSeconds ?? this.defaults.countdownSeconds);
-    // People stay in with Home and Night, so only Away waits for them to leave.
+    // People stay in with Home, so only Away waits for them to leave.
     const leaveSeconds = clampSeconds(opts.leaveSeconds ?? (mode === 'away' ? this.defaults.leaveSeconds : 0));
     const goingOut = state === 'armed' && mode === 'away' && this.snap.mode !== 'away' && leaveSeconds > 0;
     if ((state === 'armed' && !goingOut) || (state === 'leaving' && leaveSeconds > 0)) {
