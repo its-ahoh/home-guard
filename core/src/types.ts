@@ -83,6 +83,8 @@ export type Config = {
   sensors: Sensor[];
   /** HomePods and AirPlay speakers that play the alarm. */
   speakers?: Speaker[];
+  /** Ids of HomePods switched off in Settings. Any other HomePod that is found is used by itself. */
+  speakersOff?: string[];
   users: User[];
   devices: Device[];
   defaults: { leaveSeconds: number; countdownSeconds: number };

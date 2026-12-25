@@ -127,3 +127,8 @@ select.inline { border: none; background: transparent; color: var(--accent); fon
 .switch:checked { background: var(--accent); }
 .switch:checked::after { left: 22px; }
 .switch:disabled { opacity: .5; }
+
+/* Pairing and Apple Home codes */
+.qr { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 20px; font-size: 22px; font-variant-numeric: tabular-nums; }
+.qr svg { width: min(260px, 100%); height: auto; }
+.card a.row:first-child { border-top: none; }

@@ -1,5 +1,6 @@
 import { Accessory, Bridge, Categories, Characteristic, CharacteristicValue, HAPStorage, Service, uuid } from 'hap-nodejs';
 import { AlarmCore } from './alarm.js';
+import { qrSvg } from './qr.js';
 import { ArmMode, Config, Snapshot } from './types.js';
 
 const MODE_TO_HAP: Record<ArmMode, number> = {
@@ -74,4 +75,10 @@ export function startHomeKit(core: AlarmCore, config: Config, hapDir: string): B
   });
   console.log(`[homekit] "${config.name}" published. Add it in the Home app with code ${config.homekit.pincode}`);
   return bridge;
+}
+
+/** What the Apple Home page in Settings shows. The code and QR code only matter until it is added. */
+export function homeKitSetup(bridge: Bridge, config: Config): { paired: boolean; code?: string; qr?: string } {
+  if (bridge._accessoryInfo?.paired()) return { paired: true };
+  return { paired: false, code: config.homekit.pincode, qr: qrSvg(bridge.setupURI()) };
 }

@@ -6,8 +6,11 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { AlarmCore, clampSeconds } from './alarm.js';
 import { checkAccess, normalizeUrl } from './homeassistant.js';
 import { HomeAssistantSensors } from './sensors.js';
-import { findSpeakers, playProblem, testSpeaker } from './speakers.js';
+import { findSpeakers, playProblem, testSpeaker, withNewHomePods, withSpeaker } from './speakers.js';
 import { Store } from './store.js';
+import { addUser, deviceId, FirstPairing, newDevice } from './devices.js';
+import { lanAddress } from './net.js';
+import { qrSvg } from './qr.js';
 import { ArmMode, Config, Device, HistoryEntry, Snapshot } from './types.js';
 
 const MODES: ArmMode[] = ['home', 'away'];
@@ -16,8 +19,11 @@ const LOCKOUT_MS = 60_000;
 
 /**
  * Local API for the app. Every request carries "Authorization: Bearer <device token>"
- * (the WebSocket takes ?token=). Tokens come from "npm run cli -- add-device <name>".
+ * (the WebSocket takes ?token=). Tokens come from pairing: Settings > People and devices, or
+ * "npm run cli -- add-device <name>".
  *
+ *   GET  /api/setup                 -> { firstDevice }, no token needed
+ *   POST /api/pair { code, name }   -> { token }, no token needed; only until the first personal device is paired
  *   GET  /api/state                 -> { snapshot, sensors, homeAssistant, serverTime }
  *   POST /api/arm   { mode }        -> times come from settings
  *   POST /api/disarm { pin? }       -> personal devices need no PIN; shared ones: 403 wrong PIN, 429 locked out
@@ -28,6 +34,9 @@ const LOCKOUT_MS = 60_000;
  *   GET  /api/speakers              -> [{ id, name, on, found }], searches the network; personal devices only
  *   PUT  /api/speakers { id, name, on }       -> personal devices only
  *   POST /api/speakers/test { id }  -> chime on a chosen speaker, 502 if it fails; personal devices only
+ *   POST /api/devices { name, shared }  -> { link, qr }; DELETE { id }; personal devices only
+ *   POST /api/users { name, pin }; DELETE { name }                    ; personal devices only
+ *   GET  /api/homekit               -> { paired, code?, qr? }; personal devices only
  *   GET  /api/history?limit=100     -> newest first
  *   POST /api/push-token { pushToken }
  *   WS   /api/events?token=...      -> { type: 'state', snapshot } | { type: 'history', entry }
@@ -42,7 +51,9 @@ export function startApi(
   store: Store,
   getConfig: () => Config,
   setConfig: (c: Config) => void,
+  homeKit: () => { paired: boolean; code?: string; qr?: string },
 ) {
+  const firstPairing = new FirstPairing(getConfig);
   let wrongPins: number[] = [];
   let lockedUntil = 0;
 
@@ -54,7 +65,7 @@ export function startApi(
     snapshot,
     ...sensorsBody(),
     defaults: getConfig().defaults,
-    device: { name: device.name, kind: device.kind ?? 'personal' },
+    device: { id: deviceId(device), name: device.name, kind: device.kind ?? 'personal' },
     serverTime: Date.now(),
   });
 
@@ -62,6 +73,16 @@ export function startApi(
     try {
       const url = new URL(req.url ?? '/', 'http://localhost');
       if (!url.pathname.startsWith('/api/')) return serveWeb(url.pathname, res);
+      if (req.method === 'GET' && url.pathname === '/api/setup') return reply(res, 200, { firstDevice: firstPairing.open });
+      if (req.method === 'POST' && url.pathname === '/api/pair') {
+        const body = await readJson(req);
+        const problem = firstPairing.check(String(body.code ?? ''));
+        if (problem) return reply(res, 403, { error: problem });
+        const config = structuredClone(getConfig());
+        const { token } = newDevice(config, String(body.name ?? ''), 'personal');
+        setConfig(config);
+        return reply(res, 200, { token });
+      }
       const device = deviceFor(req.headers.authorization?.replace(/^Bearer\s+/i, ''));
       if (!device) return reply(res, 401, { error: 'Unknown device. Pair this phone first.' });
 
@@ -150,10 +171,12 @@ export function startApi(
             console.warn(`[speakers] search: ${err.message}`);
             throw new Error(/ENOENT/.test(err.message) ? playProblem(err.message) : 'Could not search for speakers');
           });
+          const updated = withNewHomePods(getConfig(), found);
+          if (updated) setConfig(updated);
           const on = new Set(chosen().map((s) => s.id));
           const foundIds = new Set(found.map((s) => s.id));
           return reply(res, 200, [
-            ...found.map((s) => ({ ...s, on: on.has(s.id), found: true })),
+            ...found.map((s) => ({ id: s.id, name: s.name, on: on.has(s.id), found: true })),
             ...chosen().filter((s) => !foundIds.has(s.id)).map((s) => ({ id: s.id, name: s.name, on: true, found: false })),
           ]);
         }
@@ -161,9 +184,7 @@ export function startApi(
         const id = String(body.id ?? '');
         if (req.method === 'PUT' && url.pathname === '/api/speakers') {
           if (!id) return reply(res, 400, { error: 'Unknown speaker' });
-          const known = chosen().find((s) => s.id === id);
-          const others = chosen().filter((s) => s.id !== id);
-          setConfig({ ...getConfig(), speakers: body.on ? [...others, known ?? { id, name: String(body.name ?? id) }] : others });
+          setConfig(withSpeaker(getConfig(), id, String(body.name ?? id), Boolean(body.on)));
           return reply(res, 200, settingsBody(getConfig()));
         }
         if (req.method === 'POST' && url.pathname === '/api/speakers/test') {
@@ -176,6 +197,36 @@ export function startApi(
             return reply(res, 502, { error: (err as Error).message });
           }
           return reply(res, 204, null);
+        }
+      }
+
+      if (['/api/devices', '/api/users', '/api/homekit'].includes(url.pathname)) {
+        if (device.kind === 'shared') return reply(res, 403, { error: 'Change this on your own phone' });
+        if (req.method === 'GET' && url.pathname === '/api/homekit') return reply(res, 200, homeKit());
+        const body = await readJson(req);
+        const config = structuredClone(getConfig());
+        if (req.method === 'POST' && url.pathname === '/api/devices') {
+          const { token } = newDevice(config, String(body.name ?? ''), body.shared ? 'shared' : 'personal');
+          const link = `http://${await linkHost(req, config.api.port)}/#pair=${token}`;
+          setConfig(config);
+          return reply(res, 200, { link, qr: qrSvg(link) });
+        }
+        if (req.method === 'DELETE' && url.pathname === '/api/devices') {
+          const gone = config.devices.find((d) => deviceId(d) === body.id);
+          if (!gone) return reply(res, 404, { error: 'Unknown device' });
+          if (gone.token === device.token) return reply(res, 409, { error: 'Remove this device from another one' });
+          setConfig({ ...config, devices: config.devices.filter((d) => d !== gone) });
+          wss.clients.forEach((c) => sockets.get(c) === gone.token && c.close());
+          return reply(res, 200, settingsBody(getConfig()));
+        }
+        if (req.method === 'POST' && url.pathname === '/api/users') {
+          addUser(config, String(body.name ?? ''), String(body.pin ?? ''));
+          setConfig(config);
+          return reply(res, 200, settingsBody(getConfig()));
+        }
+        if (req.method === 'DELETE' && url.pathname === '/api/users') {
+          setConfig({ ...config, users: config.users.filter((u) => u.name !== body.name) });
+          return reply(res, 200, settingsBody(getConfig()));
         }
       }
 
@@ -201,6 +252,7 @@ export function startApi(
   });
 
   const wss = new WebSocketServer({ noServer: true });
+  const sockets = new WeakMap<WebSocket, string>(); // connection -> device token
   server.on('upgrade', (req, socket, head) => {
     const url = new URL(req.url ?? '/', 'http://localhost');
     if (url.pathname !== '/api/events' || !deviceFor(url.searchParams.get('token'))) {
@@ -208,6 +260,7 @@ export function startApi(
       return;
     }
     wss.handleUpgrade(req, socket, head, (ws) => {
+      sockets.set(ws, url.searchParams.get('token') ?? '');
       ws.send(JSON.stringify({ type: 'state', snapshot: core.snapshot() }));
     });
   });
@@ -229,7 +282,7 @@ function settingsBody(config: Config) {
   return {
     defaults: config.defaults,
     speakers: (config.speakers ?? []).map((s) => s.name),
-    devices: config.devices.map((d) => ({ name: d.name, kind: d.kind ?? 'personal' })),
+    devices: config.devices.map((d) => ({ id: deviceId(d), name: d.name, kind: d.kind ?? 'personal' })),
     users: config.users.map((u) => u.name),
   };
 }
@@ -255,6 +308,12 @@ async function serveWeb(pathname: string, res: ServerResponse): Promise<void> {
   } catch {
     reply(res, 404, { error: 'Not found' });
   }
+}
+
+/** Address for a pairing link: the one this page was opened with, as that works on this network. */
+async function linkHost(req: IncomingMessage, port: number): Promise<string> {
+  const host = req.headers.host ?? '';
+  return /^[\w.-]+(:\d+)?$/.test(host) && !/^(localhost|127\.)/.test(host) ? host : `${await lanAddress()}:${port}`;
 }
 
 function optionalNumber(v: unknown): number | undefined {

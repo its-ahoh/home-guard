@@ -1,10 +1,10 @@
 import { AlarmCore } from './alarm.js';
 import { startApi } from './api.js';
 import { HaStatus, HomeAssistantClient } from './homeassistant.js';
-import { startHomeKit } from './homekit.js';
+import { homeKitSetup, startHomeKit } from './homekit.js';
 import { startPush } from './push.js';
 import { HomeAssistantSensors } from './sensors.js';
-import { startSpeakers } from './speakers.js';
+import { startSpeakers, watchForHomePods } from './speakers.js';
 import { Store } from './store.js';
 import { Config } from './types.js';
 
@@ -42,10 +42,11 @@ homeAssistant.on('status', (status: HaStatus) => {
 });
 const sensors = new HomeAssistantSensors(homeAssistant, core, getConfig, setConfig);
 
-startHomeKit(core, start, store.hapDir);
-startApi(core, sensors, store, getConfig, setConfig);
+const homeKit = startHomeKit(core, start, store.hapDir);
+startApi(core, sensors, store, getConfig, setConfig, () => homeKitSetup(homeKit, start));
 startPush(core, getConfig);
 startSpeakers(core, getConfig);
+watchForHomePods(getConfig, setConfig);
 homeAssistant.configure(start.homeAssistant);
 
 console.log(`[core] started in state "${core.snapshot().state}"`);

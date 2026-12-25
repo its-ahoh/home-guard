@@ -5,7 +5,7 @@ import { playProblem, speakersFromScan } from '../src/speakers.js';
 const device = (name: string, os: string, protocols: string[]) => ({
   name,
   identifier: `id-${name}`,
-  device_info: { operating_system: os },
+  device_info: { operating_system: os, model: name === 'Kitchen' ? 'HomePodMini' : 'Unknown' },
   services: protocols.map((protocol) => ({ protocol, port: 7000 })),
 });
 
@@ -14,7 +14,7 @@ test('lists speakers that can play a file, and no Macs', () => {
     result: 'success',
     devices: [device('Kitchen', 'TvOS', ['airplay', 'raop']), device('Laptop', 'MacOS', ['airplay', 'raop']), device('TV', 'Unknown', ['airplay']), device('Den', 'TvOS', ['raop'])],
   });
-  assert.deepEqual(speakersFromScan(json), [{ id: 'id-Den', name: 'Den' }, { id: 'id-Kitchen', name: 'Kitchen' }]);
+  assert.deepEqual(speakersFromScan(json), [{ id: 'id-Den', name: 'Den', homePod: false }, { id: 'id-Kitchen', name: 'Kitchen', homePod: true }]);
   assert.deepEqual(speakersFromScan('{"result":"success"}'), []);
 });
 

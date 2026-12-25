@@ -45,9 +45,7 @@ Needs DSM 7.2 or newer with Container Manager.
 1. In File Station, copy the `core/` folder to `docker/home-guard`. Leave out `node_modules`, and create an empty
    `data` folder in it: Container Manager doesn't create it.
 2. In Container Manager: Project > Create. Choose that folder and its `docker-compose.yml`, then finish the wizard.
-3. The setup code for Apple Home is in the container's log.
-4. For the commands below: open the container's terminal, launch it with the command `sh`, and type
-   `node dist/cli.js` in place of `npm run cli --`.
+3. The code to pair your first phone is in the container's log.
 
 </details>
 
@@ -63,20 +61,28 @@ Your settings and pairings are in `data`. Keep that folder.
 
 </details>
 
-The commands below are written for Node.js. With Docker, replace `npm run cli --` with
-`docker compose run --rm home-guard-core node dist/cli.js`.
-
 ## 2. Pair your phone
 
+1. Open `http://<address of the core>:8580` on your phone, on the same network as the core.
+2. Enter the code from the core's log: the line "Code to pair your first phone". It works until a phone is paired.
+3. Share > Add to Home Screen.
+
+Add more devices on a paired phone, in Settings > People and devices. Scan the QR code it shows with the new
+device. A personal device disarms with one tap. A shared screen, such as a wall tablet, needs a PIN, which you add
+on the same page. A pairing link lets anyone who has it disarm the alarm, so keep it private.
+
+<details>
+<summary>From a command line, or if you lost every paired phone</summary>
+
 ```bash
-npm run cli -- add-device "My iPhone"              # your own phone: disarms with one tap
-npm run cli -- add-device "Hall iPad" --shared     # a shared screen: needs a PIN to disarm
-npm run cli -- add-user Alex 2468                  # a PIN for shared screens, 4 to 8 digits
+npm run cli -- add-device "My iPhone"
+npm run cli -- add-device "Hall iPad" --shared
+npm run cli -- add-user Alex 2468
 ```
 
-`add-device` prints a link and a QR code. Open it on that device, on the same network as the core, then
-Share > Add to Home Screen. If the link doesn't open, replace the address in it with the one your NAS or
-computer has on your home network. The link lets anyone who has it disarm the alarm, so keep it private.
+With Docker, replace `npm run cli --` with `docker compose run --rm home-guard-core node dist/cli.js`.
+
+</details>
 
 ## 3. Connect Home Assistant
 
@@ -103,8 +109,8 @@ Home Assistant in Docker on a Mac can't discover HomeKit devices. Run it in a vi
 
 ## 4. Add it to Apple Home
 
-In the Home app: + > Add Accessory > More options > **Home Guard**, then enter the setup code. The core
-prints it each time it starts. Alarm notifications come from the Home app.
+On your own phone, open Settings > Apple Home in the web app and scan its code in the Home app: + > Add Accessory.
+Then arm and disarm from the Home app or with Siri. Alarm notifications come from the Home app.
 
 ## 5. Siren on HomePods (optional)
 
@@ -112,8 +118,8 @@ Works with any AirPlay speaker. No Apple Music needed.
 
 1. In the Home app: Home Settings > Allow Speaker & TV Access > Everyone on this network.
 2. Without Docker, install [pyatv](https://pyatv.dev): `pip3 install pyatv`. The Docker image includes it.
-3. In the Home Guard web app, on your own phone: Settings > Siren and speakers. Switch on the speakers to use, then
-   tap Test: it plays a soft chime, or says what is wrong.
+HomePods are found and used by themselves. In Settings > Siren and speakers, switch off the ones you don't want, or
+switch on other AirPlay speakers. Test plays a soft chime, or says what is wrong.
 
 A soft chime plays during the countdown as a reminder to disarm. The siren plays at full volume during the alarm.
 

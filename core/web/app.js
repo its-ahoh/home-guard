@@ -34,6 +34,10 @@ const app = {
   pinError: '',
   pinFor: null, // 'disarm' while a shared screen is asking for a PIN outside countdown/alarm
   setupError: '',
+  firstDevice: false, // nothing is paired yet, so the setup page takes the code from the core's log
+  draft: {}, // what is typed in the add device and PIN forms
+  newDevice: null, // { name, link, qr } just added
+  homeKit: null, // { paired, code, qr }
 };
 
 // A pairing link from "npm run cli -- add-device" ends in #pair=<token>.
@@ -85,6 +89,7 @@ function forgetDevice(message = '') {
   app.setupError = message;
   socket?.close();
   render();
+  checkSetup();
 }
 
 function applyState(body) {
@@ -102,7 +107,10 @@ let socket = null;
 let retryMs = 1000;
 
 async function connect() {
-  if (!app.token) return render();
+  if (!app.token) {
+    render();
+    return checkSetup();
+  }
   try {
     applyState(await api('/api/state'));
   } catch (err) {
@@ -270,6 +278,72 @@ async function testSpeaker(id) {
   render();
 }
 
+async function sendForm(path, body, done) {
+  try {
+    done(await api(path, { method: 'POST', body: JSON.stringify(body) }));
+    app.draft = {};
+  } catch (err) {
+    app.draft.error = err.message;
+  }
+  render();
+}
+
+const addDevice = () =>
+  sendForm('/api/devices', { name: app.draft.name, shared: Boolean(app.draft.shared) }, (added) => {
+    app.newDevice = { name: app.draft.name, ...added };
+  });
+
+const addPin = () =>
+  sendForm('/api/users', { name: app.draft.name, pin: app.draft.pin }, (settings) => {
+    app.settings = settings;
+    location.hash = '#/settings/people';
+  });
+
+async function remove(path, body, question) {
+  if (!confirm(question)) return;
+  try {
+    app.settings = await api(path, { method: 'DELETE', body: JSON.stringify(body) });
+  } catch (err) {
+    alertLater(err.message);
+  }
+  render();
+}
+
+async function loadHomeKit() {
+  app.homeKit = {};
+  try {
+    app.homeKit = await api('/api/homekit');
+  } catch (err) {
+    app.homeKit = { error: err.message };
+  }
+  render();
+}
+
+/** Asks whether this can be the first phone. */
+async function checkSetup() {
+  try {
+    app.firstDevice = (await (await fetch('/api/setup')).json()).firstDevice;
+    if (!app.token) render();
+  } catch {}
+}
+
+async function pairFirst(code) {
+  const ua = navigator.userAgent;
+  const name = ['iPhone', 'iPad', 'Android', 'Mac', 'Windows'].find((n) => ua.includes(n)) ?? 'First device';
+  const res = await fetch('/api/pair', { method: 'POST', body: JSON.stringify({ code, name }) }).catch(() => null);
+  const body = await res?.json().catch(() => null);
+  if (body?.token) return usePairing(body.token);
+  app.setupError = body?.error ?? "Can't reach Home Guard";
+  render();
+}
+
+function usePairing(token) {
+  app.token = token;
+  app.setupError = '';
+  localStorage.setItem(TOKEN_KEY, token);
+  connect();
+}
+
 function alertLater(message) {
   app.toast = message;
   setTimeout(() => {
@@ -297,10 +371,11 @@ async function loadSettings() {
 // ---------- screens ----------
 /** Draws the page, keeping the cursor in the field being typed in. */
 function render() {
-  const field = document.activeElement?.dataset?.ha;
+  const { ha, draft } = document.activeElement?.dataset ?? {};
+  const field = ha ? `[data-ha="${ha}"]` : draft && document.activeElement.type === 'text' ? `[data-draft="${draft}"]` : '';
   const cursor = field ? document.activeElement.selectionStart : 0;
   draw();
-  const input = field && $app.querySelector(`[data-ha="${field}"]`);
+  const input = field && $app.querySelector(field);
   if (!input) return;
   input.focus();
   input.setSelectionRange(cursor, cursor);
@@ -534,12 +609,48 @@ function settingsPage(r) {
     return page(rows || note('No speakers found'));
   }
   if (r === '/settings/people') {
+    const removeButton = (attr, value) => (isShared() ? '' : `<button class="chip" ${attr}="${esc(value)}">Remove</button>`);
+    const addRow = (href, label) => (isShared() ? '' : `<a class="row" href="#${href}"><span class="title" style="color:var(--accent)">${label}</span></a>`);
     const devices = st.devices
-      .map((d) => `<div class="row"><span class="title">${esc(d.name)}${d.name === app.device?.name ? ' (this device)' : ''}</span><span class="value">${d.kind === 'shared' ? 'Shared' : 'Personal'}</span></div>`)
+      .map((d) => {
+        const mine = d.id === app.device?.id;
+        return `<div class="row"><span class="grow"><span class="title">${esc(d.name)}</span><span class="sub">${mine ? 'This device · ' : ''}${d.kind === 'shared' ? 'Shared' : 'Personal'}</span></span>
+          ${mine ? '' : removeButton('data-remove-device', d.id)}</div>`;
+      })
       .join('');
-    const users = st.users.map((n) => `<div class="row"><span class="title">${esc(n)}</span><span class="value">PIN set</span></div>`).join('');
-    return `${back}<h1>People and devices</h1><div class="section-label">Devices</div><div class="card">${devices}</div>
-      <div class="section-label">PINs for shared screens</div><div class="card">${users || '<div class="row"><span class="sub">None</span></div>'}</div>`;
+    const users = st.users.map((n) => `<div class="row"><span class="title">${esc(n)}</span>${removeButton('data-remove-user', n)}</div>`).join('');
+    return `${back}<h1>People and devices</h1><div class="section-label">Devices</div><div class="card">${devices}${addRow('/settings/people/device', 'Add device')}</div>
+      <div class="section-label">PINs for shared screens</div><div class="card">${users}${addRow('/settings/people/pin', 'Add PIN') || (users ? '' : '<div class="row"><span class="sub">None</span></div>')}</div>`;
+  }
+  if (r.startsWith('/settings/people/') && !isShared()) {
+    const people = `<a href="#/settings/people" class="back">${icon('M15 6l-6 6 6 6', 20, '#1D4ED8', 2)}People and devices</a>`;
+    const d = app.draft;
+    const input = (key, placeholder, extra = '') =>
+      `<input type="text" data-draft="${key}" value="${esc(d[key])}" placeholder="${placeholder}" aria-label="${placeholder}" autocomplete="off" ${extra}>`;
+    const error = d.error ? `<div class="error">${esc(d.error)}</div>` : '';
+    if (r === '/settings/people/pin') {
+      return `${people}<h1>Add PIN</h1><form class="field" data-pin-form>${input('name', 'Name')}
+        ${input('pin', 'PIN, 4 to 8 digits', 'inputmode="numeric" maxlength="8"')}${error}<button class="primary">Save</button></form>`;
+    }
+    const added = app.newDevice;
+    if (added) {
+      return `${people}<h1>${esc(added.name)}</h1><div class="card qr">${added.qr}</div>
+        <span class="hint">Scan this with the new device's camera, or open the link on it. Keep it private: it can disarm the alarm.</span>
+        <div class="card"><div class="row"><span class="sub" style="overflow-wrap:anywhere;user-select:all">${esc(added.link)}</span></div></div>
+        <a href="#/settings/people" class="primary link">Done</a>`;
+    }
+    return `${people}<h1>Add device</h1><form class="field" data-device-form>${input('name', 'Name, such as Hall iPad')}
+      <div class="card"><label class="row"><span class="grow"><span class="title">Shared screen</span><span class="sub">Needs a PIN to disarm</span></span>
+        <input type="checkbox" class="switch" data-draft="shared" ${d.shared ? 'checked' : ''}></label></div>${error}<button class="primary">Add</button></form>`;
+  }
+  if (r === '/settings/apple-home') {
+    const row = (text) => `<div class="card"><div class="row"><span class="sub">${esc(text)}</span></div></div>`;
+    if (isShared()) return `${back}<h1>Apple Home</h1>${row('Set this up on your own phone')}`;
+    if (!app.homeKit) loadHomeKit();
+    const { paired, code, qr, error } = app.homeKit;
+    if (error) return `${back}<h1>Apple Home</h1>${row(error)}`;
+    if (paired) return `${back}<h1>Apple Home</h1>${row('Added. Arm and disarm in the Home app or with Siri.')}`;
+    return `${back}<h1>Apple Home</h1>${code ? `<div class="card qr">${qr}<b>${esc(code)}</b></div><span class="hint">In the Home app: + > Add Accessory, then scan this code</span>` : ''}`;
   }
   if (r === '/settings/sensors') {
     const rows = app.sensors
@@ -579,6 +690,7 @@ function settingsPage(r) {
     <div class="card">${item('/settings/people', 'People and devices', 'M9 5a3 3 0 1 0 0 6 3 3 0 0 0 0-6z M3 20a6 6 0 0 1 12 0 M16 4a3 3 0 0 1 0 6 M21 20a6 6 0 0 0-4-5.6', '#15803D')}
       ${item('/settings/sensors', 'Doors and windows', 'M5 3h10v18H5z M19 8v8', '#6D28D9')}</div>
     <div class="card">${item('/settings/home-assistant', 'Home Assistant', 'M3 11l9-7 9 7v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z M12 11v6', '#0369A1')}
+      ${item('/settings/apple-home', 'Apple Home', 'M4 11l8-7 8 7v9H4z M9 20v-6h6v6', '#EA580C')}
       ${item('/settings/core', 'Home Guard core', 'M4 4h16v7H4z M4 13h16v7H4z M8 7.5h.01 M8 16.5h.01', '#4B5563')}</div>`;
 }
 
@@ -586,12 +698,17 @@ function setupScreen() {
   return `<div class="setup">
     <div class="top">${icon(SHIELD, 64, '#1D4ED8', 1.6)}<h1 style="font-size:26px">Set up Home Guard</h1></div>
     <ol class="card steps">
-      <li><span class="n">1</span><span>On the core, run <b>npm run cli -- add-device "My phone"</b>. With Docker, run <b>node dist/cli.js add-device "My phone"</b> in the container's terminal.</span></li>
-      <li><span class="n">2</span><span>Scan its QR code with this device's camera, or paste the link below.</span></li>
+      ${
+        app.firstDevice
+          ? `<li><span class="n">1</span><span>Open the log of the Home Guard container and find <b>Code to pair your first phone</b>.</span></li>
+      <li><span class="n">2</span><span>Enter the code below.</span></li>`
+          : `<li><span class="n">1</span><span>On a paired phone, open <b>Settings > People and devices > Add device</b>.</span></li>
+      <li><span class="n">2</span><span>Scan its QR code with this device's camera, or paste the link below.</span></li>`
+      }
       <li><span class="n">3</span><span>Add this page to your Home Screen.</span></li>
     </ol>
     <form class="field" data-pair-form>
-      <input name="link" placeholder="Pairing link or code" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <input name="link" placeholder="${app.firstDevice ? 'Code from the log' : 'Pairing link'}" autocomplete="off" autocapitalize="off" spellcheck="false">
       ${app.setupError ? `<div class="error">${esc(app.setupError)}</div>` : ''}
       <button class="primary">Pair</button>
     </form>
@@ -605,6 +722,8 @@ $app.addEventListener('click', (e) => {
   if (t.dataset.arm) arm(t.dataset.arm);
   else if ('disarm' in t.dataset) disarm();
   else if (t.dataset.testSpeaker) testSpeaker(t.dataset.testSpeaker);
+  else if (t.dataset.removeDevice) remove('/api/devices', { id: t.dataset.removeDevice }, 'Remove this device? It can no longer arm or disarm.');
+  else if (t.dataset.removeUser) remove('/api/users', { name: t.dataset.removeUser }, `Remove the PIN for ${t.dataset.removeUser}?`);
   else if (t.dataset.key) pressKey(t.dataset.key);
   else if ('pinOk' in t.dataset) submitPin();
   else if ('cancelPin' in t.dataset) {
@@ -629,21 +748,23 @@ $app.addEventListener('change', (e) => {
 $app.addEventListener('input', (e) => {
   const field = e.target.dataset?.ha;
   if (field) app.haForm[field] = e.target.value;
+  const draft = e.target.dataset?.draft;
+  if (draft) app.draft[draft] = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
 });
 
 $app.addEventListener('submit', (e) => {
   e.preventDefault();
   if ('haForm' in e.target.dataset) return connectHomeAssistant();
+  if ('deviceForm' in e.target.dataset) return addDevice();
+  if ('pinForm' in e.target.dataset) return addPin();
   const value = new FormData(e.target).get('link')?.toString().trim() ?? '';
+  if (/^\d{4}[- ]?\d{4}$/.test(value)) return pairFirst(value);
   const token = (value.match(/pair=([\w-]+)/) ?? [null, value])[1];
   if (!/^[\w-]{16,}$/.test(token)) {
-    app.setupError = 'That does not look like a pairing link.';
+    app.setupError = app.firstDevice ? 'The code has 8 digits.' : 'That does not look like a pairing link.';
     return render();
   }
-  app.token = token;
-  app.setupError = '';
-  localStorage.setItem(TOKEN_KEY, token);
-  connect();
+  usePairing(token);
 });
 
 // Re-render on route changes; refresh lists when their page opens.
@@ -652,6 +773,9 @@ window.addEventListener('hashchange', () => {
   if (r === '/history') app.history = null;
   if (r.startsWith('/settings')) app.settings = null;
   if (r === '/settings/speakers') app.speakers = null;
+  app.homeKit = null;
+  app.newDevice = null;
+  app.draft = {};
   render();
 });
 

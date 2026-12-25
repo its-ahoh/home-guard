@@ -1,9 +1,8 @@
-import { randomBytes } from 'node:crypto';
+import { addUser, newDevice } from './devices.js';
+import { lanAddress } from './net.js';
 import { newConfig, Store } from './store.js';
-import { createSocket } from 'node:dgram';
-import { networkInterfaces } from 'node:os';
 import qrcode from 'qrcode-terminal';
-import { hashPin } from './pin.js';
+import { withSpeaker } from './speakers.js';
 
 /**
  * Setup commands:
@@ -35,8 +34,7 @@ switch (cmd) {
     need(2, 'add-speaker <id> <name>');
     const c = store.loadConfig();
     const [id, ...name] = args;
-    c.speakers = [...(c.speakers ?? []).filter((s) => s.id !== id), { id, name: name.join(' ') }];
-    store.saveConfig(c);
+    store.saveConfig(withSpeaker(c, id, name.join(' '), true));
     console.log(`Added speaker ${name.join(' ')}.`);
     break;
   }
@@ -44,7 +42,7 @@ switch (cmd) {
     need(2, 'add-user <name> <pin>');
     const c = store.loadConfig();
     const [name, pin] = args;
-    c.users = [...c.users.filter((u) => u.name !== name), { name, pinHash: hashPin(pin) }];
+    addUser(c, name, pin);
     store.saveConfig(c);
     console.log(`Saved PIN for ${name}.`);
     break;
@@ -54,8 +52,7 @@ switch (cmd) {
     const c = store.loadConfig();
     const shared = args.includes('--shared');
     const name = args.filter((a) => a !== '--shared').join(' ');
-    const token = randomBytes(24).toString('base64url');
-    c.devices = [...c.devices, { name, token, kind: shared ? 'shared' : 'personal' }];
+    const { token } = newDevice(c, name, shared ? 'shared' : 'personal');
     store.saveConfig(c);
     const link = `http://${await lanAddress()}:${c.api.port}/#pair=${token}`;
     console.log(`${name} (${shared ? 'shared, PIN to disarm' : 'personal, one-tap disarm'}).`);
@@ -70,28 +67,4 @@ switch (cmd) {
   }
   default:
     console.log('Commands: init, add-speaker, add-user, add-device, show');
-}
-
-/**
- * This machine's address on the home network, for the pairing link: the one it reaches other
- * networks from. The first address in the list can belong to Docker on a NAS.
- */
-async function lanAddress(): Promise<string> {
-  const socket = createSocket('udp4');
-  try {
-    // Connecting a UDP socket only picks a route. Nothing is sent. 192.0.2.1 is reserved for examples.
-    await new Promise<void>((resolve, reject) => {
-      socket.once('error', reject);
-      socket.connect(9, '192.0.2.1', resolve);
-    });
-    return socket.address().address;
-  } catch {
-    // No route out: use the first address there is.
-  } finally {
-    socket.close();
-  }
-  for (const list of Object.values(networkInterfaces())) {
-    for (const a of list ?? []) if (a.family === 'IPv4' && !a.internal) return a.address;
-  }
-  return 'localhost';
 }

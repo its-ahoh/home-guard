@@ -78,23 +78,61 @@ function playArgs(speaker: Speaker, sound: Sound, volume: number): string[] {
 type FoundDevice = {
   name: string;
   identifier: string;
-  device_info?: { operating_system?: string };
+  device_info?: { operating_system?: string; model?: string };
   services?: { protocol: string }[];
 };
 
+export type FoundSpeaker = { id: string; name: string; homePod: boolean };
+
 /** HomePods and AirPlay speakers on the network, by name. Takes about 5 seconds. */
-export async function findSpeakers(): Promise<Speaker[]> {
+export async function findSpeakers(): Promise<FoundSpeaker[]> {
   const { stdout } = await run('atvscript', ['scan'], 20_000);
   return speakersFromScan(stdout);
 }
 
 /** Reads atvscript's answer. Leaves out Macs, and TVs that can't play a sound file (no "raop"). */
-export function speakersFromScan(json: string): Speaker[] {
+export function speakersFromScan(json: string): FoundSpeaker[] {
   const { devices = [] } = JSON.parse(json) as { devices?: FoundDevice[] };
   return devices
     .filter((d) => d.identifier && d.services?.some((s) => s.protocol === 'raop') && d.device_info?.operating_system !== 'MacOS')
-    .map((d) => ({ id: d.identifier, name: d.name }))
+    .map((d) => ({ id: d.identifier, name: d.name, homePod: d.device_info?.model?.startsWith('HomePod') ?? false }))
     .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** Adds HomePods that are new here. Returns undefined when there are none. */
+export function withNewHomePods(config: Config, found: FoundSpeaker[]): Config | undefined {
+  const { speakers = [], speakersOff = [] } = config;
+  const known = new Set([...speakers.map((s) => s.id), ...speakersOff]);
+  const added = found.filter((s) => s.homePod && !known.has(s.id)).map(({ id, name }) => ({ id, name }));
+  return added.length ? { ...config, speakers: [...speakers, ...added] } : undefined;
+}
+
+/** Switches a speaker on or off, and remembers "off" so it isn't added again. */
+export function withSpeaker(config: Config, id: string, name: string, on: boolean): Config {
+  const { speakers = [], speakersOff = [] } = config;
+  const known = speakers.find((s) => s.id === id);
+  return {
+    ...config,
+    speakers: on ? (known ? speakers : [...speakers, { id, name }]) : speakers.filter((s) => s.id !== id),
+    speakersOff: on ? speakersOff.filter((s) => s !== id) : [...new Set([...speakersOff, id])],
+  };
+}
+
+/** Looks for new HomePods now and every hour, so the siren works without any setup. */
+export function watchForHomePods(getConfig: () => Config, setConfig: (c: Config) => void): void {
+  const look = async () => {
+    try {
+      const found = await findSpeakers();
+      const updated = withNewHomePods(getConfig(), found);
+      if (!updated) return;
+      setConfig(updated);
+      console.log(`[speakers] using ${updated.speakers?.map((s) => s.name).join(', ')}`);
+    } catch (err) {
+      console.warn(`[speakers] search: ${(err as Error).message}`);
+    }
+  };
+  void look();
+  setInterval(look, 60 * 60_000).unref();
 }
 
 /** Plays the countdown chime once, as loud as in a countdown. Rejects with a message for the settings screen. */
