@@ -50,7 +50,8 @@ npm run cli -- add-user Alex 2468                  # a PIN for shared screens, 4
 ```
 
 `add-device` prints a link and a QR code. Open it on that device, on the same network as the core, then
-Share > Add to Home Screen. The link lets anyone who has it disarm the alarm, so keep it private.
+Share > Add to Home Screen. If the link doesn't open, replace the address in it with the one your NAS or
+computer has on your home network. The link lets anyone who has it disarm the alarm, so keep it private.
 
 ## 3. Connect Home Assistant
 
