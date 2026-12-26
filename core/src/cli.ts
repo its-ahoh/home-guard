@@ -9,7 +9,8 @@ import { withSpeaker } from './speakers.js';
  *   init [name]                  create data/config.json
  *   add-speaker <id> <name>      a HomePod or AirPlay speaker for the alarm (id from: atvremote scan)
  *   add-user <name> <pin>        a person who can disarm
- *   add-device <name> [--shared] a phone (personal, one-tap disarm) or a shared screen (PIN);
+ *   add-device <name> [--shared | --admin]
+ *                                a phone (personal, one-tap disarm), a shared screen (PIN) or an admin;
  *                                prints the link that pairs it
  *   show                         print the config (PIN hashes and tokens hidden)
  */
@@ -48,14 +49,15 @@ switch (cmd) {
     break;
   }
   case 'add-device': {
-    need(1, 'add-device <name> [--shared]');
+    need(1, 'add-device <name> [--shared | --admin]');
     const c = store.loadConfig();
     const shared = args.includes('--shared');
-    const name = args.filter((a) => a !== '--shared').join(' ');
-    const { token } = newDevice(c, name, shared ? 'shared' : 'personal');
+    const admin = args.includes('--admin') || !c.devices.some((d) => d.admin);
+    const name = args.filter((a) => a !== '--shared' && a !== '--admin').join(' ');
+    const { token } = newDevice(c, name, { kind: shared ? 'shared' : 'personal', admin });
     store.saveConfig(c);
     const link = `http://${await lanAddress()}:${c.api.port}/#pair=${token}`;
-    console.log(`${name} (${shared ? 'shared, PIN to disarm' : 'personal, one-tap disarm'}).`);
+    console.log(`${name} (${shared ? 'shared, PIN to disarm' : admin ? 'admin, one-tap disarm' : 'personal, one-tap disarm'}).`);
     console.log(`Open this link on the device, or scan the QR code:\n${link}\n`);
     qrcode.generate(link, { small: true });
     break;

@@ -62,7 +62,14 @@ export type User = { name: string; pinHash: string };
  */
 export type DeviceKind = 'personal' | 'shared';
 
-export type Device = { name: string; token: string; kind?: DeviceKind; pushToken?: string };
+export type Device = {
+  name: string;
+  token: string;
+  kind?: DeviceKind;
+  /** May change settings and add devices and people. The first paired device is one. Never a shared screen. */
+  admin?: boolean;
+  pushToken?: string;
+};
 
 export type Speaker = {
   name: string;
@@ -78,6 +85,8 @@ export type Speaker = {
 export type Config = {
   /** Shown in the Home app. */
   name: string;
+  /** Shown at the top of the web app. */
+  homeName?: string;
   /** Set on the web app's Settings > Home Assistant page. */
   homeAssistant?: { url: string; token: string };
   sensors: Sensor[];

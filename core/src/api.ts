@@ -8,12 +8,21 @@ import { checkAccess, normalizeUrl } from './homeassistant.js';
 import { HomeAssistantSensors } from './sensors.js';
 import { findSpeakers, playProblem, testSpeaker, withNewHomePods, withSpeaker } from './speakers.js';
 import { Store } from './store.js';
-import { addUser, deviceId, FirstPairing, newDevice } from './devices.js';
+import { addUser, deviceId, Pairing, setHomeName } from './devices.js';
 import { lanAddress } from './net.js';
 import { qrSvg } from './qr.js';
 import { ArmMode, Config, Device, HistoryEntry, Snapshot } from './types.js';
 
 const MODES: ArmMode[] = ['home', 'away'];
+/** What a device may do without being an admin. */
+const EVERYONE = [
+  'GET /api/state',
+  'GET /api/history',
+  'POST /api/arm',
+  'POST /api/disarm',
+  'POST /api/push-token',
+  'DELETE /api/me',
+];
 const LOCKOUT_AFTER = 5; // wrong PINs within 5 minutes
 const LOCKOUT_MS = 60_000;
 
@@ -23,24 +32,28 @@ const LOCKOUT_MS = 60_000;
  * "npm run cli -- add-device <name>".
  *
  *   GET  /api/setup                 -> { firstDevice }, no token needed
- *   POST /api/pair { code, name }   -> { token }, no token needed; only until the first personal device is paired
+ *   POST /api/pair { code, name }   -> { token }, no token needed; the code comes from a link an admin made or,
+ *                                      for the first device, from the core's log
  *   GET  /api/state                 -> { snapshot, sensors, homeAssistant, serverTime }
  *   POST /api/arm   { mode }        -> times come from settings
  *   POST /api/disarm { pin? }       -> personal devices need no PIN; shared ones: 403 wrong PIN, 429 locked out
  *   GET  /api/settings              -> { defaults, speakers, devices, users }
- *   PUT  /api/settings { leaveSeconds?, countdownSeconds? }
- *   PUT  /api/home-assistant { url, token }   -> checked before it is saved; personal devices only
- *   PUT  /api/sensors { id, watch }           -> while disarmed; personal devices only
- *   GET  /api/speakers              -> [{ id, name, on, found }], searches the network; personal devices only
- *   PUT  /api/speakers { id, name, on }       -> personal devices only
- *   POST /api/speakers/test { id }  -> chime on a chosen speaker, 502 if it fails; personal devices only
- *   POST /api/devices { name, shared }  -> { link, qr }; DELETE { id }; personal devices only
- *   POST /api/users { name, pin }; DELETE { name }                    ; personal devices only
- *   GET  /api/homekit               -> { paired, code?, qr? }; personal devices only
+ *   PUT  /api/settings { leaveSeconds?, countdownSeconds?, homeName? }
+ *   PUT  /api/home-assistant { url, token }   -> checked before it is saved
+ *   PUT  /api/sensors { id, watch }           -> while disarmed
+ *   GET  /api/speakers              -> [{ id, name, on, found }], searches the network
+ *   PUT  /api/speakers { id, name, on }
+ *   POST /api/speakers/test { id }  -> chime on a chosen speaker, 502 if it fails
+ *   POST /api/devices { name, shared, admin } -> { link, qr }, good for 10 minutes; DELETE { id }
+ *   DELETE /api/me                  -> unpairs the device that asks
+ *   POST /api/users { name, pin }; DELETE { name }
+ *   GET  /api/homekit               -> { paired, code?, qr? }
  *   GET  /api/history?limit=100     -> newest first
  *   POST /api/push-token { pushToken }
  *   WS   /api/events?token=...      -> { type: 'state', snapshot } | { type: 'history', entry }
  *                                      | { type: 'sensors', sensors, homeAssistant }
+ *
+ * Without admin rights a device can only do what EVERYONE lists: see the state and history, arm, disarm, unpair.
  *
  * Everything outside /api/ is the web app in web/, served without a token; it pairs
  * through the link "add-device" prints (http://<core>:8580/#pair=<token>).
@@ -53,7 +66,7 @@ export function startApi(
   setConfig: (c: Config) => void,
   homeKit: () => { paired: boolean; code?: string; qr?: string },
 ) {
-  const firstPairing = new FirstPairing(getConfig);
+  const pairing = new Pairing(getConfig, setConfig);
   let wrongPins: number[] = [];
   let lockedUntil = 0;
 
@@ -65,7 +78,8 @@ export function startApi(
     snapshot,
     ...sensorsBody(),
     defaults: getConfig().defaults,
-    device: { id: deviceId(device), name: device.name, kind: device.kind ?? 'personal' },
+    homeName: getConfig().homeName ?? '',
+    device: { id: deviceId(device), name: device.name, kind: device.kind ?? 'personal', admin: Boolean(device.admin) },
     serverTime: Date.now(),
   });
 
@@ -73,18 +87,28 @@ export function startApi(
     try {
       const url = new URL(req.url ?? '/', 'http://localhost');
       if (!url.pathname.startsWith('/api/')) return serveWeb(url.pathname, res);
-      if (req.method === 'GET' && url.pathname === '/api/setup') return reply(res, 200, { firstDevice: firstPairing.open });
+      if (req.method === 'GET' && url.pathname === '/api/setup') return reply(res, 200, { firstDevice: pairing.open });
       if (req.method === 'POST' && url.pathname === '/api/pair') {
         const body = await readJson(req);
-        const problem = firstPairing.check(String(body.code ?? ''));
-        if (problem) return reply(res, 403, { error: problem });
-        const config = structuredClone(getConfig());
-        const { token } = newDevice(config, String(body.name ?? ''), 'personal');
-        setConfig(config);
-        return reply(res, 200, { token });
+        try {
+          return reply(res, 200, { token: pairing.redeem(String(body.code ?? ''), String(body.name ?? '')) });
+        } catch (err) {
+          return reply(res, 403, { error: (err as Error).message });
+        }
       }
       const device = deviceFor(req.headers.authorization?.replace(/^Bearer\s+/i, ''));
       if (!device) return reply(res, 401, { error: 'Unknown device. Pair this phone first.' });
+      if (!device.admin && !EVERYONE.includes(`${req.method} ${url.pathname}`)) {
+        return reply(res, 403, { error: 'Only an admin device can do this' });
+      }
+      if (req.method === 'DELETE' && url.pathname === '/api/me') {
+        const { devices } = getConfig();
+        if (device.admin && devices.filter((d) => d.admin).length === 1) {
+          return reply(res, 409, { error: 'This is the only admin device. Add another admin first.' });
+        }
+        removeDevice(device);
+        return reply(res, 204, null);
+      }
 
       if (req.method === 'GET' && url.pathname === '/api/state') {
         return reply(res, 200, stateBody(core.snapshot(), device));
@@ -95,9 +119,10 @@ export function startApi(
         if (!MODES.includes(body.mode)) return reply(res, 400, { error: 'mode must be home or away' });
         try {
           const snapshot = core.arm(body.mode, {
-            // Time to leave pauses the alarm. While armed, a shared screen can't pause it, as that needs a PIN.
-            leaveSeconds: device.kind === 'shared' && core.snapshot().state === 'armed' ? 0 : optionalNumber(body.leaveSeconds),
-            countdownSeconds: optionalNumber(body.countdownSeconds),
+            // A shared screen can't pause or delay the alarm, as that needs a PIN: no times of its own, and
+            // no time to leave while armed.
+            leaveSeconds: device.kind !== 'shared' ? optionalNumber(body.leaveSeconds) : core.snapshot().state === 'armed' ? 0 : undefined,
+            countdownSeconds: device.kind !== 'shared' ? optionalNumber(body.countdownSeconds) : undefined,
             by: device.name,
           });
           return reply(res, 200, stateBody(snapshot, device));
@@ -134,9 +159,11 @@ export function startApi(
       if (req.method === 'PUT' && url.pathname === '/api/settings') {
         const body = await readJson(req);
         const config = getConfig();
+        const named = structuredClone(config);
+        if (body.homeName !== undefined) setHomeName(named, String(body.homeName));
         const pick = (v: unknown, old: number) => (v === undefined || v === null ? old : clampSeconds(Number(v)));
         setConfig({
-          ...config,
+          ...named,
           defaults: {
             leaveSeconds: pick(body.leaveSeconds, config.defaults.leaveSeconds),
             countdownSeconds: pick(body.countdownSeconds, config.defaults.countdownSeconds),
@@ -146,7 +173,6 @@ export function startApi(
       }
 
       if (req.method === 'PUT' && (url.pathname === '/api/home-assistant' || url.pathname === '/api/sensors')) {
-        if (device.kind === 'shared') return reply(res, 403, { error: 'Change this on your own phone' });
         const body = await readJson(req);
         if (url.pathname === '/api/sensors') {
           try {
@@ -164,7 +190,6 @@ export function startApi(
       }
 
       if (url.pathname === '/api/speakers' || url.pathname === '/api/speakers/test') {
-        if (device.kind === 'shared') return reply(res, 403, { error: 'Change this on your own phone' });
         const chosen = () => getConfig().speakers ?? [];
         if (req.method === 'GET' && url.pathname === '/api/speakers') {
           const found = await findSpeakers().catch((err: Error) => {
@@ -201,22 +226,20 @@ export function startApi(
       }
 
       if (['/api/devices', '/api/users', '/api/homekit'].includes(url.pathname)) {
-        if (device.kind === 'shared') return reply(res, 403, { error: 'Change this on your own phone' });
         if (req.method === 'GET' && url.pathname === '/api/homekit') return reply(res, 200, homeKit());
         const body = await readJson(req);
         const config = structuredClone(getConfig());
         if (req.method === 'POST' && url.pathname === '/api/devices') {
-          const { token } = newDevice(config, String(body.name ?? ''), body.shared ? 'shared' : 'personal');
-          const link = `http://${await linkHost(req, config.api.port)}/#pair=${token}`;
-          setConfig(config);
+          const kind = body.shared ? 'shared' : 'personal';
+          const code = pairing.invite(String(body.name ?? ''), { kind, admin: Boolean(body.admin) && kind === 'personal' });
+          const link = `http://${await linkHost(req, config.api.port)}/#join=${code}`;
           return reply(res, 200, { link, qr: qrSvg(link) });
         }
         if (req.method === 'DELETE' && url.pathname === '/api/devices') {
           const gone = config.devices.find((d) => deviceId(d) === body.id);
           if (!gone) return reply(res, 404, { error: 'Unknown device' });
           if (gone.token === device.token) return reply(res, 409, { error: 'Remove this device from another one' });
-          setConfig({ ...config, devices: config.devices.filter((d) => d !== gone) });
-          wss.clients.forEach((c) => sockets.get(c) === gone.token && c.close());
+          removeDevice(gone);
           return reply(res, 200, settingsBody(getConfig()));
         }
         if (req.method === 'POST' && url.pathname === '/api/users') {
@@ -265,6 +288,12 @@ export function startApi(
     });
   });
 
+  const removeDevice = (gone: Device) => {
+    const config = getConfig();
+    setConfig({ ...config, devices: config.devices.filter((d) => d.token !== gone.token) });
+    wss.clients.forEach((c) => sockets.get(c) === gone.token && c.close());
+  };
+
   const broadcast = (msg: unknown) => {
     const data = JSON.stringify(msg);
     wss.clients.forEach((c) => c.readyState === WebSocket.OPEN && c.send(data));
@@ -281,8 +310,9 @@ export function startApi(
 function settingsBody(config: Config) {
   return {
     defaults: config.defaults,
+    homeName: config.homeName ?? '',
     speakers: (config.speakers ?? []).map((s) => s.name),
-    devices: config.devices.map((d) => ({ id: deviceId(d), name: d.name, kind: d.kind ?? 'personal' })),
+    devices: config.devices.map((d) => ({ id: deviceId(d), name: d.name, kind: d.kind ?? 'personal', admin: Boolean(d.admin) })),
     users: config.users.map((u) => u.name),
   };
 }

@@ -21,6 +21,7 @@ const app = {
   homeAssistant: null, // { status, url }
   haForm: { url: '', token: '', busy: false, error: '' },
   defaults: null,
+  homeName: '',
   device: null,
   clockOffset: 0, // serverTime - Date.now()
   offline: false,
@@ -34,14 +35,21 @@ const app = {
   pinError: '',
   pinFor: null, // 'disarm' while a shared screen is asking for a PIN outside countdown/alarm
   setupError: '',
+  joinCode: '', // from the link this page was opened with
   firstDevice: false, // nothing is paired yet, so the setup page takes the code from the core's log
   draft: {}, // what is typed in the add device and PIN forms
   newDevice: null, // { name, link, qr } just added
   homeKit: null, // { paired, code, qr }
 };
 
-// A pairing link from "npm run cli -- add-device" ends in #pair=<token>.
+// A link made in Settings ends in #join=<code>, one from the command line in #pair=<token>.
 (function takePairingToken() {
+  const join = location.hash.match(/join=([\w-]+)/);
+  if (join) {
+    app.joinCode = join[1];
+    history.replaceState(null, '', location.pathname + '#/');
+    return;
+  }
   const m = location.hash.match(/pair=([\w-]+)/);
   if (m) {
     app.token = m[1];
@@ -68,6 +76,8 @@ const fmtTime = (t) => new Date(t).toLocaleTimeString([], { hour: 'numeric', min
 const fmtSeconds = (s, zero = 'Instant') => (s === 0 ? zero : s < 60 || s % 60 ? `${s} s` : `${s / 60} min`);
 const route = () => (location.hash.replace(/^#/, '') || '/').split('?')[0];
 const isShared = () => app.device?.kind === 'shared';
+const isAdmin = () => Boolean(app.device?.admin);
+const homeTitle = () => `<h1>${esc(app.homeName || 'Home Guard')}</h1>`;
 
 async function api(path, options = {}) {
   const res = await fetch(path, {
@@ -89,6 +99,7 @@ function forgetDevice(message = '') {
   app.setupError = message;
   socket?.close();
   render();
+  if (app.joinCode) return useJoinCode();
   checkSetup();
 }
 
@@ -97,6 +108,7 @@ function applyState(body) {
   app.sensors = body.sensors;
   app.homeAssistant = body.homeAssistant;
   app.defaults = body.defaults;
+  app.homeName = body.homeName;
   app.device = body.device;
   app.clockOffset = body.serverTime - Date.now();
   app.lastUpdate = Date.now();
@@ -289,7 +301,7 @@ async function sendForm(path, body, done) {
 }
 
 const addDevice = () =>
-  sendForm('/api/devices', { name: app.draft.name, shared: Boolean(app.draft.shared) }, (added) => {
+  sendForm('/api/devices', { name: app.draft.name, shared: app.draft.role === 'shared', admin: app.draft.role === 'admin' }, (added) => {
     app.newDevice = { name: app.draft.name, ...added };
   });
 
@@ -307,6 +319,33 @@ async function remove(path, body, question) {
     alertLater(err.message);
   }
   render();
+}
+
+async function saveHome(next) {
+  const { homeName = app.homeName, leaveSeconds, countdownSeconds } = app.draft;
+  // A time that wasn't touched stays as it is.
+  const seconds = (value) => (value === undefined ? undefined : Number(value));
+  try {
+    app.settings = await api('/api/settings', { method: 'PUT', body: JSON.stringify({ homeName, leaveSeconds: seconds(leaveSeconds), countdownSeconds: seconds(countdownSeconds) }) });
+    app.homeName = app.settings.homeName;
+    app.defaults = app.settings.defaults;
+    location.hash = next;
+  } catch (err) {
+    app.draft.error = err.message;
+  }
+  render();
+}
+
+async function unpair() {
+  if (!confirm('Unpair this device? To use it again, an admin has to add it.')) return;
+  try {
+    await api('/api/me', { method: 'DELETE' });
+    forgetDevice();
+  } catch (err) {
+    if (err.message === 'unpaired') return;
+    alertLater(err.message);
+    render();
+  }
 }
 
 async function loadHomeKit() {
@@ -327,14 +366,25 @@ async function checkSetup() {
   } catch {}
 }
 
-async function pairFirst(code) {
+async function pair(code) {
   const ua = navigator.userAgent;
   const name = ['iPhone', 'iPad', 'Android', 'Mac', 'Windows'].find((n) => ua.includes(n)) ?? 'First device';
   const res = await fetch('/api/pair', { method: 'POST', body: JSON.stringify({ code, name }) }).catch(() => null);
   const body = await res?.json().catch(() => null);
-  if (body?.token) return usePairing(body.token);
+  if (body?.token) {
+    // The first phone goes through the setup page once. Everything on it is in Settings too.
+    if (app.firstDevice) location.hash = '#/welcome';
+    app.firstDevice = false;
+    return usePairing(body.token);
+  }
   app.setupError = body?.error ?? "Can't reach Home Guard";
   render();
+}
+
+function useJoinCode() {
+  const code = app.joinCode;
+  app.joinCode = '';
+  return pair(code);
 }
 
 function usePairing(token) {
@@ -383,6 +433,7 @@ function render() {
 
 function draw() {
   if (!app.token) return ($app.innerHTML = setupScreen());
+  if (route() === '/welcome' && isAdmin()) return ($app.innerHTML = welcomeScreen());
   if (!app.snapshot) return ($app.innerHTML = app.offline ? shell(offlineBanner()) : '');
   const s = app.snapshot.state;
   if ((s === 'countdown' || s === 'triggered') && route() === '/') {
@@ -425,7 +476,7 @@ function offlineBanner() {
 function homeAssistantBanner() {
   const status = app.homeAssistant?.status;
   if (route() === '/settings/home-assistant' || (status !== 'disconnected' && status !== 'auth_failed')) return '';
-  return `<a href="#/settings/home-assistant" class="banner" style="text-decoration:none">${icon('M12 3l10 18H2z M12 10v5 M12 18h.01', 22, '#B45309', 2)}
+  return `<a href="#${isAdmin() ? '/settings/home-assistant' : '/'}" class="banner" style="text-decoration:none">${icon('M12 3l10 18H2z M12 10v5 M12 18h.01', 22, '#B45309', 2)}
     <div><b>${status === 'auth_failed' ? 'Home Assistant refused the token' : "Can't reach Home Assistant"}</b><span>Doors and windows are not watched</span></div></a>`;
 }
 
@@ -457,11 +508,11 @@ function homePage() {
       ${icon(m.icon, 26)}${m.label}</button>`,
   ).join('');
   if (app.homeAssistant?.status === 'not_configured' && snap.state === 'disarmed') {
-    return `<h1>Home Guard</h1><div class="card status">${icon(SHIELD, 56, '#4B5563', 1.6)}
+    return `${homeTitle()}<div class="card status">${icon(SHIELD, 56, '#4B5563', 1.6)}
       <div class="big" style="font-size:22px">Connect Home Assistant</div><div class="sub">It provides your doors and windows</div></div>
-      <a href="#/settings/home-assistant" class="primary link">Set up</a>`;
+      ${isAdmin() ? '<a href="#/settings/home-assistant" class="primary link">Set up</a>' : ''}`;
   }
-  return `<h1>Home Guard</h1>
+  return `${homeTitle()}
     <div class="card status ${cls} ${app.offline ? 'dim' : ''}">${icon(SHIELD, 56, cls ? '#fff' : '#4B5563', 1.6)}
       <div class="big">${big}</div><div class="sub">${sub}</div></div>
     ${armed ? `<button class="disarm-btn" ${app.offline ? 'disabled' : ''} data-disarm>Disarm</button>` : ''}
@@ -572,7 +623,46 @@ function historyPage() {
     ${html || '<div class="card"><div class="row"><span class="sub">Nothing yet</span></div></div>'}`;
 }
 
+/** Name and value rows for the two times, used in Settings and in the first setup. */
+function timeRows(select) {
+  return `<div class="row"><span class="title">Exit delay (Away only)</span>${select('leaveSeconds')}</div>
+    <div class="row"><span class="title">Entry countdown</span>${select('countdownSeconds')}</div>`;
+}
+
+function timeSelect(attr, key, value) {
+  return `<select class="inline" data-${attr}="${key}">${[...new Set([...SECOND_CHOICES, value])]
+    .sort((a, b) => a - b)
+    .map((s) => `<option value="${s}" ${s === value ? 'selected' : ''}>${fmtSeconds(s, key === 'leaveSeconds' ? 'Off' : 'Instant')}</option>`)
+    .join('')}</select>`;
+}
+
+function homeNameInput() {
+  const name = app.draft.homeName ?? app.homeName;
+  return `<input type="text" data-draft="homeName" value="${esc(name)}" placeholder="Home name, such as Maple Street" aria-label="Home name" maxlength="40" autocomplete="off">`;
+}
+
+/** Shown once, right after the first phone is paired. */
+function welcomeScreen() {
+  const d = app.draft;
+  const time = (key) => timeSelect('draft', key, Number(d[key] ?? app.defaults?.[key] ?? 0));
+  return `<div class="setup"><div class="top">${icon(SHIELD, 64, '#1D4ED8', 1.6)}<h1 style="font-size:26px">Name your home</h1></div>
+    <form class="field" data-welcome-form>${homeNameInput()}
+      <div class="card">${timeRows(time)}</div>
+      ${d.error ? `<div class="error">${esc(d.error)}</div>` : ''}<button class="primary">Next</button></form>
+    <span class="hint">This phone is the admin. Only an admin can add devices and change settings.</span></div>`;
+}
+
+function thisDevicePage(back) {
+  const role = isAdmin() ? 'Admin' : isShared() ? 'Shared' : 'Personal';
+  return `${back}<h1>${back ? 'Home Guard core' : 'Settings'}</h1><div class="card">
+    <div class="row"><span class="title">Address</span><span class="value">${esc(location.host)}</span></div>
+    <div class="row"><span class="title">This device</span><span class="value">${esc(app.device?.name)} · ${role}</span></div></div>
+    ${back ? '' : '<span class="hint">Settings are on the admin device.</span>'}
+    ${isShared() ? '' : '<div class="card"><button class="row" style="width:100%;border:none;background:none;color:#B91C1C;font-size:16px" data-forget>Unpair this device</button></div>'}`;
+}
+
 function settingsPage(r) {
+  if (!isAdmin()) return thisDevicePage('');
   if (!app.settings) {
     loadSettings();
     return '<h1>Settings</h1>';
@@ -580,19 +670,15 @@ function settingsPage(r) {
   const back = `<a href="#/settings" class="back">${icon('M15 6l-6 6 6 6', 20, '#1D4ED8', 2)}Settings</a>`;
   const st = app.settings;
   if (r === '/settings/timing') {
-    const select = (key, value) =>
-      `<select class="inline" data-timing="${key}">${[...new Set([...SECOND_CHOICES, value])]
-        .sort((a, b) => a - b)
-        .map((s) => `<option value="${s}" ${s === value ? 'selected' : ''}>${fmtSeconds(s, key === 'leaveSeconds' ? 'Off' : 'Instant')}</option>`)
-        .join('')}</select>`;
-    return `${back}<h1>Alarm timing</h1><div class="card">
-      <div class="row"><span class="title">Entry countdown</span>${select('countdownSeconds', st.defaults.countdownSeconds)}</div>
-      <div class="row"><span class="title">Exit delay (Away only)</span>${select('leaveSeconds', st.defaults.leaveSeconds)}</div></div>`;
+    return `${back}<h1>Alarm timing</h1><div class="card">${timeRows((key) => timeSelect('timing', key, st.defaults[key]))}</div>`;
+  }
+  if (r === '/settings/home-name') {
+    return `${back}<h1>Home name</h1><form class="field" data-name-form>${homeNameInput()}
+      ${app.draft.error ? `<div class="error">${esc(app.draft.error)}</div>` : ''}<button class="primary">Save</button></form>`;
   }
   if (r === '/settings/speakers') {
     const note = (text) => `<div class="row"><span class="sub">${esc(text)}</span></div>`;
     const page = (rows) => `${back}<h1>Siren and speakers</h1><div class="card">${rows}</div>`;
-    if (isShared()) return page(st.speakers.map((n) => `<div class="row"><span class="title">${esc(n)}</span></div>`).join('') || note('No speakers'));
     if (!app.speakers) loadSpeakers();
     const { list, error } = app.speakers;
     if (error) return page(note(error));
@@ -609,20 +695,20 @@ function settingsPage(r) {
     return page(rows || note('No speakers found'));
   }
   if (r === '/settings/people') {
-    const removeButton = (attr, value) => (isShared() ? '' : `<button class="chip" ${attr}="${esc(value)}">Remove</button>`);
-    const addRow = (href, label) => (isShared() ? '' : `<a class="row" href="#${href}"><span class="title" style="color:var(--accent)">${label}</span></a>`);
+    const removeButton = (attr, value) => `<button class="chip" ${attr}="${esc(value)}">Remove</button>`;
+    const addRow = (href, label) => `<a class="row" href="#${href}"><span class="title" style="color:var(--accent)">${label}</span></a>`;
     const devices = st.devices
       .map((d) => {
         const mine = d.id === app.device?.id;
-        return `<div class="row"><span class="grow"><span class="title">${esc(d.name)}</span><span class="sub">${mine ? 'This device · ' : ''}${d.kind === 'shared' ? 'Shared' : 'Personal'}</span></span>
+        return `<div class="row"><span class="grow"><span class="title">${esc(d.name)}</span><span class="sub">${mine ? 'This device · ' : ''}${d.admin ? 'Admin' : d.kind === 'shared' ? 'Shared' : 'Personal'}</span></span>
           ${mine ? '' : removeButton('data-remove-device', d.id)}</div>`;
       })
       .join('');
     const users = st.users.map((n) => `<div class="row"><span class="title">${esc(n)}</span>${removeButton('data-remove-user', n)}</div>`).join('');
     return `${back}<h1>People and devices</h1><div class="section-label">Devices</div><div class="card">${devices}${addRow('/settings/people/device', 'Add device')}</div>
-      <div class="section-label">PINs for shared screens</div><div class="card">${users}${addRow('/settings/people/pin', 'Add PIN') || (users ? '' : '<div class="row"><span class="sub">None</span></div>')}</div>`;
+      <div class="section-label">PINs for shared screens</div><div class="card">${users}${addRow('/settings/people/pin', 'Add PIN')}</div>`;
   }
-  if (r.startsWith('/settings/people/') && !isShared()) {
+  if (r.startsWith('/settings/people/')) {
     const people = `<a href="#/settings/people" class="back">${icon('M15 6l-6 6 6 6', 20, '#1D4ED8', 2)}People and devices</a>`;
     const d = app.draft;
     const input = (key, placeholder, extra = '') =>
@@ -635,17 +721,22 @@ function settingsPage(r) {
     const added = app.newDevice;
     if (added) {
       return `${people}<h1>${esc(added.name)}</h1><div class="card qr">${added.qr}</div>
-        <span class="hint">Scan this with the new device's camera, or open the link on it. Keep it private: it can disarm the alarm.</span>
+        <span class="hint">Scan this with the new device's camera, or open the link on it. It works for 10 minutes. Keep it private.</span>
         <div class="card"><div class="row"><span class="sub" style="overflow-wrap:anywhere;user-select:all">${esc(added.link)}</span></div></div>
         <a href="#/settings/people" class="primary link">Done</a>`;
     }
     return `${people}<h1>Add device</h1><form class="field" data-device-form>${input('name', 'Name, such as Hall iPad')}
-      <div class="card"><label class="row"><span class="grow"><span class="title">Shared screen</span><span class="sub">Needs a PIN to disarm</span></span>
-        <input type="checkbox" class="switch" data-draft="shared" ${d.shared ? 'checked' : ''}></label></div>${error}<button class="primary">Add</button></form>`;
+      <div class="card">${[
+        ['personal', 'Personal phone', 'Arms, and disarms with one tap'],
+        ['shared', 'Shared screen', 'Needs a PIN to disarm'],
+        ['admin', 'Admin', 'Can also add devices and change settings'],
+      ]
+        .map(([id, title, sub]) => `<label class="row"><span class="grow"><span class="title">${title}</span><span class="sub">${sub}</span></span>
+          <input type="radio" class="pick" name="role" data-draft="role" value="${id}" ${(d.role ?? 'personal') === id ? 'checked' : ''}></label>`)
+        .join('')}</div>${error}<button class="primary">Add</button></form>`;
   }
   if (r === '/settings/apple-home') {
     const row = (text) => `<div class="card"><div class="row"><span class="sub">${esc(text)}</span></div></div>`;
-    if (isShared()) return `${back}<h1>Apple Home</h1>${row('Set this up on your own phone')}`;
     if (!app.homeKit) loadHomeKit();
     const { paired, code, qr, error } = app.homeKit;
     if (error) return `${back}<h1>Apple Home</h1>${row(error)}`;
@@ -655,7 +746,7 @@ function settingsPage(r) {
   }
   if (r === '/settings/sensors') {
     const rows = app.sensors
-      .map((s) => `<label class="row"><span class="title">${esc(s.name)}</span><input type="checkbox" class="switch" data-watch="${esc(s.id)}" ${s.watch ? 'checked' : ''} ${isShared() ? 'disabled' : ''}></label>`)
+      .map((s) => `<label class="row"><span class="title">${esc(s.name)}</span><input type="checkbox" class="switch" data-watch="${esc(s.id)}" ${s.watch ? 'checked' : ''}></label>`)
       .join('');
     return `${back}<h1>Doors and windows</h1><div class="card">${rows || '<div class="row"><span class="sub">No doors or windows yet</span></div>'}</div>`;
   }
@@ -666,7 +757,6 @@ function settingsPage(r) {
       ? `<div class="card"><div class="row"><span class="title">Address</span><span class="value">${esc(url)}</span></div>
           ${problem ? `<div class="row"><span class="title">Status</span><span class="pill warn">${problem}</span></div>` : ''}</div>`
       : '';
-    if (isShared()) return `${back}<h1>Home Assistant</h1>${current || '<div class="card"><div class="row"><span class="sub">Set this up on your own phone</span></div></div>'}`;
     const f = app.haForm;
     return `${back}<h1>Home Assistant</h1>${current}
       <form class="field" data-ha-form>
@@ -677,16 +767,12 @@ function settingsPage(r) {
         <button class="primary" ${f.busy ? 'disabled' : ''}>${f.busy ? 'Connecting…' : url ? 'Change' : 'Connect'}</button>
       </form>`;
   }
-  if (r === '/settings/core') {
-    return `${back}<h1>Home Guard core</h1><div class="card">
-      <div class="row"><span class="title">Address</span><span class="value">${esc(location.host)}</span></div>
-      <div class="row"><span class="title">This device</span><span class="value">${esc(app.device?.name)}</span></div></div>
-      <div class="card"><button class="row" style="width:100%;border:none;background:none;color:#B91C1C;font-size:16px" data-forget>Unpair this device</button></div>`;
-  }
+  if (r === '/settings/core') return thisDevicePage(back);
   const item = (href, title, d, bg) =>
     `<a class="row" href="#${href}"><span class="ico" style="background:${bg}">${icon(d, 18, '#fff', 2)}</span><span class="grow"><span class="title">${title}</span></span>${chevron}</a>`;
   return `<h1>Settings</h1>
-    <div class="card">${item('/settings/timing', 'Alarm timing', 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16z M12 8v4l3 2', '#1D4ED8')}
+    <div class="card">${item('/settings/home-name', 'Home name', 'M3 11l9-7 9 7v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z', '#0F766E')}
+      ${item('/settings/timing', 'Alarm timing', 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16z M12 8v4l3 2', '#1D4ED8')}
       ${item('/settings/speakers', 'Siren and speakers', 'M4 9v6h4l5 4V5L8 9z M17 9a4 4 0 0 1 0 6', '#C2410C')}</div>
     <div class="card">${item('/settings/people', 'People and devices', 'M9 5a3 3 0 1 0 0 6 3 3 0 0 0 0-6z M3 20a6 6 0 0 1 12 0 M16 4a3 3 0 0 1 0 6 M21 20a6 6 0 0 0-4-5.6', '#15803D')}
       ${item('/settings/sensors', 'Doors and windows', 'M5 3h10v18H5z M19 8v8', '#6D28D9')}</div>
@@ -703,7 +789,7 @@ function setupScreen() {
         app.firstDevice
           ? `<li><span class="n">1</span><span>Open the log of the Home Guard container and find <b>Code to pair your first phone</b>.</span></li>
       <li><span class="n">2</span><span>Enter the code below.</span></li>`
-          : `<li><span class="n">1</span><span>On a paired phone, open <b>Settings > People and devices > Add device</b>.</span></li>
+          : `<li><span class="n">1</span><span>On the admin device, open <b>Settings > People and devices > Add device</b>.</span></li>
       <li><span class="n">2</span><span>Scan its QR code with this device's camera, or paste the link below.</span></li>`
       }
       <li><span class="n">3</span><span>Add this page to your Home Screen.</span></li>
@@ -734,7 +820,7 @@ $app.addEventListener('click', (e) => {
   } else if (t.dataset.filter) {
     app.historyFilter = t.dataset.filter;
     render();
-  } else if ('forget' in t.dataset) forgetDevice();
+  } else if ('forget' in t.dataset) unpair();
 });
 
 $app.addEventListener('change', (e) => {
@@ -750,16 +836,20 @@ $app.addEventListener('input', (e) => {
   const field = e.target.dataset?.ha;
   if (field) app.haForm[field] = e.target.value;
   const draft = e.target.dataset?.draft;
-  if (draft) app.draft[draft] = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
+  if (draft) app.draft[draft] = e.target.value;
 });
 
 $app.addEventListener('submit', (e) => {
   e.preventDefault();
   if ('haForm' in e.target.dataset) return connectHomeAssistant();
+  if ('welcomeForm' in e.target.dataset) return saveHome('#/settings/home-assistant');
+  if ('nameForm' in e.target.dataset) return saveHome('#/settings');
   if ('deviceForm' in e.target.dataset) return addDevice();
   if ('pinForm' in e.target.dataset) return addPin();
   const value = new FormData(e.target).get('link')?.toString().trim() ?? '';
-  if (/^\d{4}[- ]?\d{4}$/.test(value)) return pairFirst(value);
+  if (/^\d{4}[- ]?\d{4}$/.test(value)) return pair(value);
+  const join = value.match(/join=([\w-]+)/);
+  if (join) return pair(join[1]);
   const token = (value.match(/pair=([\w-]+)/) ?? [null, value])[1];
   if (!/^[\w-]{16,}$/.test(token)) {
     app.setupError = app.firstDevice ? 'The code has 8 digits.' : 'That does not look like a pairing link.';
@@ -789,4 +879,11 @@ setInterval(() => {
   if (bar && app.snapshot.countdownSeconds) bar.style.width = `${Math.round((left / app.snapshot.countdownSeconds) * 100)}%`;
 }, 250);
 
-connect();
+// A paired device keeps its pairing. Otherwise an admin who opens the link for another device loses the admin rights.
+if (app.joinCode && !app.token) useJoinCode();
+else connect().then(() => {
+  if (!app.joinCode || !app.token || app.offline) return;
+  app.joinCode = '';
+  alertLater('This device is already paired. Open the link on the new device.');
+  render();
+});
