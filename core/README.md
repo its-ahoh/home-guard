@@ -57,7 +57,8 @@ Your settings and pairings are in `data`. Keep that folder.
 1. In Container Manager: Project > your project > Action > Stop.
 2. In File Station, make a copy of `data`, then copy the new files and paste them into the project's folder with
    Action > Paste - Overwrite. Don't do this in Finder on a Mac: it can replace the whole folder, `data` included.
-3. Back in the project: Action > Build. When that is done: Action > Start.
+3. Back in the project: Action > Build. Its window should list steps such as `COPY web ./web`. If the page still shows
+   the old version afterwards, do Stop and Build once more.
 
 </details>
 

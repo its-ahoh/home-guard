@@ -3,6 +3,8 @@
 services:
   home-guard-core:
     build: .
+    # Without this, Synology's Build action reuses the old image and an update changes nothing
+    pull_policy: build
     container_name: home-guard-core
     network_mode: host
     restart: unless-stopped
