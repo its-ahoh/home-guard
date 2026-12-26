@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { addUser, deviceId, newDevice, Pairing, roleOf, setRole, toRole, withOwner } from '../src/devices.js';
+import { deviceId, newDevice, Pairing, renameDevice, roleOf, savePin, setRole, toRole, withOwner } from '../src/devices.js';
+import { checkPin } from '../src/pin.js';
 import { withNewHomePods, withSpeaker } from '../src/speakers.js';
 import { newConfig } from '../src/store.js';
 
@@ -73,10 +74,39 @@ test('a role can change later, but one owner always stays', () => {
   assert.throws(() => toRole('admin'), /role/);
 });
 
+test('a renamed device stays paired and keeps its role', () => {
+  const config = newConfig();
+  const phone = newDevice(config, 'iPhone', 'owner');
+  newDevice(config, 'iPhone', 'member');
+  const renamed = renameDevice(config, phone, ' Blue phone ');
+  assert.deepEqual(renamed.devices[0], { ...phone, name: 'Blue phone' });
+  assert.equal(renamed.devices[1].name, 'iPhone');
+  assert.throws(() => renameDevice(config, phone, ' '), /name/);
+});
+
+test('a PIN can be renamed, changed and set to expire', () => {
+  const config = newConfig();
+  savePin(config, { name: 'Alex', pin: '1234' });
+  savePin(config, { name: 'Guest', pin: '5678', until: 1000 });
+  const [alex, guest] = config.users;
+  assert.deepEqual([alex.until, guest.until], [undefined, 1000]);
+  savePin(config, { name: 'Sam' }, 'Guest');
+  assert.deepEqual(config.users[1], { ...guest, name: 'Sam' }, 'same PIN and end');
+  savePin(config, { pin: '9999', until: null }, 'Sam');
+  assert.ok(checkPin('9999', config.users[1].pinHash));
+  assert.equal(config.users[1].until, undefined);
+  assert.equal(config.users[0], alex);
+  assert.throws(() => savePin(config, { name: 'Alex' }, 'Sam'), /name is taken/);
+  assert.throws(() => savePin(config, { name: 'Kim', pin: '1234' }), /PIN is taken/);
+  assert.throws(() => savePin(config, { name: 'Kim' }), /4 to 8/);
+  assert.throws(() => savePin(config, { name: 'Kim', pin: '4321', until: NaN }), /time/);
+  assert.throws(() => savePin(config, { name: 'Kim' }, 'Nobody'), /Unknown/);
+});
+
 test('names and PINs are checked, and ids do not reveal tokens', () => {
   const config = newConfig();
   assert.throws(() => newDevice(config, '  ', 'member'), /name/);
-  assert.throws(() => addUser(config, 'Alex', '12'), /4 to 8/);
+  assert.throws(() => savePin(config, { name: 'Alex', pin: '12' }), /4 to 8/);
   const device = newDevice(config, 'Tablet', 'shared');
   assert.ok(!device.token.includes(deviceId(device)));
 });

@@ -1,4 +1,4 @@
-import { addUser, newDevice, roleOf } from './devices.js';
+import { newDevice, roleOf, savePin } from './devices.js';
 import { lanAddress } from './net.js';
 import { newConfig, Store } from './store.js';
 import qrcode from 'qrcode-terminal';
@@ -8,7 +8,7 @@ import { withSpeaker } from './speakers.js';
  * Setup commands:
  *   init [name]                  create data/config.json
  *   add-speaker <id> <name>      a HomePod or AirPlay speaker for the alarm (id from: atvremote scan)
- *   add-user <name> <pin>        a person who can disarm
+ *   add-user <name> <pin>        a PIN for shared screens; replaces the one with the same name
  *   add-device <name> [--shared | --owner]
  *                                a phone (member, one-tap disarm), a shared screen (PIN) or an owner;
  *                                prints the link that pairs it
@@ -43,7 +43,7 @@ switch (cmd) {
     need(2, 'add-user <name> <pin>');
     const c = store.loadConfig();
     const [name, pin] = args;
-    addUser(c, name, pin);
+    savePin(c, { name, pin }, c.users.some((u) => u.name === name) ? name : undefined);
     store.saveConfig(c);
     console.log(`Saved PIN for ${name}.`);
     break;

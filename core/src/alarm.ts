@@ -96,7 +96,7 @@ export class AlarmCore extends EventEmitter {
     return this.snapshot();
   }
 
-  /** Disarms if the PIN belongs to a user. Returns that user's name, or null for a wrong PIN. */
+  /** Disarms if the PIN belongs to a user and hasn't expired. Returns that user's name, or null for a wrong PIN. */
   disarmWithPin(pin: string): string | null {
     const user = this.findUser(pin);
     if (!user) {
@@ -109,7 +109,7 @@ export class AlarmCore extends EventEmitter {
   }
 
   findUser(pin: string): User | undefined {
-    return this.getUsers().find((u) => checkPin(pin, u.pinHash));
+    return this.getUsers().find((u) => (u.until ?? Infinity) > this.clock.now() && checkPin(pin, u.pinHash));
   }
 
   /** Drops a sensor that is no longer watched, without logging that it closed. */

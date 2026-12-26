@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
-import { hashPin } from './pin.js';
-import { Config, Device } from './types.js';
+import { checkPin, hashPin } from './pin.js';
+import { Config, Device, User } from './types.js';
 
 const MAX_NAME = 40;
 
@@ -64,10 +64,29 @@ export function deviceId(device: Device): string {
   return createHash('sha256').update(device.token).digest('hex').slice(0, 16);
 }
 
-/** Adds a person with a PIN, or gives an existing one a new PIN. */
-export function addUser(config: Config, name: string, pin: string): void {
+/** What to change about a PIN. `until: null` makes it work forever. */
+export type PinChange = { name?: string; pin?: string; until?: number | null };
+
+/** Adds a PIN, or changes the one called `current`. */
+export function savePin(config: Config, change: PinChange, current?: string): void {
+  const old = config.users.find((u) => u.name === current);
+  if (current !== undefined && !old) throw new Error('Unknown PIN');
+  const others = config.users.filter((u) => u !== old);
+  const name = cleanName(change.name ?? old?.name ?? '');
+  if (others.some((u) => u.name === name)) throw new Error('This name is taken');
+  const pinHash = change.pin || !old ? hashPin(change.pin ?? '') : old.pinHash;
+  // The PIN decides whose name goes in the history and when it expires, so no two may be the same.
+  if (change.pin && others.some((u) => checkPin(change.pin!, u.pinHash))) throw new Error('This PIN is taken');
+  const until = change.until === undefined ? old?.until : change.until;
+  if (until != null && !Number.isFinite(until)) throw new Error('until must be a time');
+  const user: User = { name, pinHash, ...(until != null ? { until } : {}) };
+  config.users = old ? config.users.map((u) => (u === old ? user : u)) : [...config.users, user];
+}
+
+/** Gives a device another name, so people can tell devices apart. */
+export function renameDevice(config: Config, device: Device, name: string): Config {
   const clean = cleanName(name);
-  config.users = [...config.users.filter((u) => u.name !== clean), { name: clean, pinHash: hashPin(pin) }];
+  return { ...config, devices: config.devices.map((d) => (d.token === device.token ? { ...d, name: clean } : d)) };
 }
 
 const VALID_MS = 10 * 60_000;

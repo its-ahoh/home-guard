@@ -82,6 +82,23 @@ const ROLES = [
   ['member', 'Member', 'Arms, and disarms with one tap'],
   ['shared', 'Shared screen', 'Arms, and needs a PIN to disarm'],
 ];
+// How long a new PIN works: id, label, days, months.
+const PIN_TIMES = [
+  ['1d', '1 day', 1, 0],
+  ['1w', '1 week', 7, 0],
+  ['1m', '1 month', 0, 1],
+  ['3m', '3 months', 0, 3],
+  ['6m', '6 months', 0, 6],
+  ['1y', '1 year', 0, 12],
+];
+function endOf(id) {
+  const [, , days, months] = PIN_TIMES.find((x) => x[0] === id);
+  const end = new Date(now());
+  end.setDate(end.getDate() + days);
+  end.setMonth(end.getMonth() + months);
+  return end.getTime();
+}
+const pinEnd = (until) => (until === null ? 'Always valid' : `${until > now() ? 'Until' : 'Expired'} ${new Date(until).toLocaleDateString([], { year: 'numeric', month: 'short', day: 'numeric' })}`);
 const roleLabel = (role) => ROLES.find(([id]) => id === role)?.[1] ?? '';
 const homeTitle = () => `<h1>${esc(app.homeName || 'Home Guard')}</h1>`;
 
@@ -311,11 +328,34 @@ const addDevice = () =>
     app.newDevice = { name: app.draft.name, ...added };
   });
 
-const addPin = () =>
-  sendForm('/api/users', { name: app.draft.name, pin: app.draft.pin }, (settings) => {
-    app.settings = settings;
-    location.hash = '#/settings/people';
-  });
+async function savePin(current) {
+  const { pinName, pin, expires } = app.draft;
+  // An empty PIN field on an existing PIN means: keep it.
+  const body = { name: pinName ?? current ?? '', pin: pin || (current === undefined ? '' : undefined) };
+  if (expires !== undefined) body.until = expires === 'never' ? null : endOf(expires);
+  try {
+    app.settings = await api('/api/pins', { method: current === undefined ? 'POST' : 'PUT', body: JSON.stringify({ current, ...body }) });
+    location.hash = '#/settings/pins';
+  } catch (err) {
+    app.draft.error = err.message;
+  }
+  render();
+}
+
+/** Owners rename any device, members their own. */
+async function renameDevice(id) {
+  const name = app.draft.deviceName ?? '';
+  try {
+    if (isOwner()) app.settings = await api('/api/devices', { method: 'PUT', body: JSON.stringify({ id, name }) });
+    else applyState(await api('/api/me', { method: 'PUT', body: JSON.stringify({ name }) }));
+    if (id === app.device.id) app.device.name = name.trim();
+    app.draft = {};
+    alertLater('Saved');
+  } catch (err) {
+    app.draft.error = err.message;
+  }
+  render();
+}
 
 async function changeRole(id, role) {
   if (id === app.device?.id && !confirm('Give up the owner role on this device? It can no longer change settings.')) return render();
@@ -327,11 +367,11 @@ async function changeRole(id, role) {
   render();
 }
 
-async function remove(path, body, question) {
+async function remove(path, body, question, next) {
   if (!confirm(question)) return;
   try {
     app.settings = await api(path, { method: 'DELETE', body: JSON.stringify(body) });
-    location.hash = '#/settings/people';
+    location.hash = next;
   } catch (err) {
     alertLater(err.message);
   }
@@ -669,10 +709,17 @@ function welcomeScreen() {
     <span class="hint">This phone is an owner. Only owners can add devices and change settings.</span></div>`;
 }
 
+function renameForm(device) {
+  return `<form class="field" data-rename-form="${esc(device.id)}"><div class="section-label">Name</div>
+    <input type="text" data-draft="deviceName" value="${esc(app.draft.deviceName ?? device.name)}" aria-label="Device name" maxlength="40" autocomplete="off">
+    ${app.draft.error ? `<div class="error">${esc(app.draft.error)}</div>` : ''}<button class="primary">Save</button></form>`;
+}
+
 function thisDevicePage(back) {
   return `${back}<h1>${back ? 'Home Guard core' : 'Settings'}</h1><div class="card">
     <div class="row"><span class="title">Address</span><span class="value">${esc(location.host)}</span></div>
     <div class="row"><span class="title">This device</span><span class="value">${esc(app.device?.name)} · ${roleLabel(app.device?.role)}</span></div></div>
+    ${isShared() || back ? '' : renameForm(app.device)}
     ${back ? '' : '<span class="hint">Only an owner can change settings.</span>'}
     ${isShared() ? '' : '<div class="card"><button class="row" style="width:100%;border:none;background:none;color:#B91C1C;font-size:16px" data-forget>Unpair this device</button></div>'}`;
 }
@@ -710,52 +757,62 @@ function settingsPage(r) {
       .join('');
     return page(rows || note('No speakers found'));
   }
-  if (r === '/settings/people') {
-    const linkRow = (href, title, sub) => `<a class="row" href="#${href}"><span class="grow"><span class="title">${esc(title)}</span><span class="sub">${sub}</span></span>${chevron}</a>`;
-    const addRow = (href, label) => `<a class="row" href="#${href}"><span class="title" style="color:var(--accent)">${label}</span></a>`;
-    const devices = st.devices
-      .map((d) => linkRow(`/settings/people/device/${d.id}`, d.name, `${d.id === app.device?.id ? 'This device · ' : ''}${roleLabel(d.role)}`))
+  if (r === '/settings/pins') {
+    const rows = st.pins
+      .map((p) => `<a class="row" href="#/settings/pins/edit/${encodeURIComponent(p.name)}"><span class="grow"><span class="title">${esc(p.name)}</span><span class="sub">${pinEnd(p.until)}</span></span>${chevron}</a>`)
       .join('');
-    const users = st.users.map((n) => linkRow(`/settings/people/pin/${encodeURIComponent(n)}`, n, 'Change PIN')).join('');
-    const missing = !st.users.length && st.devices.some((d) => d.role === 'shared');
-    return `${back}<h1>People and devices</h1><div class="section-label">Devices</div><div class="card">${devices}${addRow('/settings/people/device', 'Add device')}</div>
-      <div class="section-label">Disarm PINs for shared screens</div><div class="card">${users}${addRow('/settings/people/pin', 'Add PIN')}</div>
-      ${missing ? '<span class="hint">Without a PIN, a shared screen can arm but not disarm.</span>' : ''}`;
+    return `${back}<h1>PINs</h1><div class="card">${rows}<a class="row" href="#/settings/pins/add"><span class="title" style="color:var(--accent)">Add PIN</span></a></div>
+      ${rows ? '' : '<span class="hint">Shared screens need a PIN to disarm.</span>'}`;
   }
-  if (r.startsWith('/settings/people/')) {
-    const people = `<a href="#/settings/people" class="back">${icon('M15 6l-6 6 6 6', 20, '#1D4ED8', 2)}People and devices</a>`;
+  if (r.startsWith('/settings/pins/')) {
     const d = app.draft;
-    const input = (key, placeholder, extra = '') =>
-      `<input type="text" data-draft="${key}" value="${esc(d[key])}" placeholder="${placeholder}" aria-label="${placeholder}" autocomplete="off" ${extra}>`;
-    const error = d.error ? `<div class="error">${esc(d.error)}</div>` : '';
-    const [, page, id] = r.match(/^\/settings\/people\/(device|pin)\/(.+)$/) ?? [];
-    const removeCard = (attr, label) =>
-      `<div class="card"><button class="row" style="width:100%;border:none;background:none;color:#B91C1C;font-size:16px" ${attr}>${label}</button></div>`;
+    const edited = r.startsWith('/settings/pins/edit/') ? decodeURIComponent(r.slice('/settings/pins/edit/'.length)) : undefined;
+    const old = st.pins.find((p) => p.name === edited);
+    const pins = `<a href="#/settings/pins" class="back">${icon('M15 6l-6 6 6 6', 20, '#1D4ED8', 2)}PINs</a>`;
+    if (edited !== undefined && !old) return `${pins}<h1>Unknown PIN</h1>`;
+    const option = (id, label, selected) => `<option value="${id}" ${selected ? 'selected' : ''}>${label}</option>`;
+    const times = [
+      old?.until ? option('', pinEnd(old.until), d.expires === undefined) : '',
+      option('never', 'Always', d.expires === 'never' || (d.expires === undefined && !old?.until)),
+      ...PIN_TIMES.map(([id, label]) => option(id, label, d.expires === id)),
+    ].join('');
+    return `${pins}<h1>${old ? esc(old.name) : 'Add PIN'}</h1><form class="field" data-pin-form="${esc(edited)}">
+      <input type="text" data-draft="pinName" value="${esc(d.pinName ?? edited)}" placeholder="Name" aria-label="Name" maxlength="40" autocomplete="off">
+      <input type="text" data-draft="pin" value="${esc(d.pin)}" placeholder="${old ? 'New PIN (optional)' : 'PIN, 4 to 8 digits'}" aria-label="PIN" inputmode="numeric" maxlength="8" autocomplete="off">
+      <div class="card"><div class="row"><span class="title">Valid</span><select class="inline" data-draft="expires" aria-label="Valid">${times}</select></div></div>
+      ${d.error ? `<div class="error">${esc(d.error)}</div>` : ''}<button class="primary">Save</button></form>
+      ${old ? `<div class="card"><button class="row" style="width:100%;border:none;background:none;color:#B91C1C;font-size:16px" data-remove-pin="${esc(edited)}">Remove this PIN</button></div>` : ''}`;
+  }
+  if (r === '/settings/devices') {
+    const rows = st.devices
+      .map((d) => `<a class="row" href="#/settings/devices/${d.id}"><span class="grow"><span class="title">${esc(d.name)}</span><span class="sub">${d.id === app.device?.id ? 'This device · ' : ''}${roleLabel(d.role)}</span></span>${chevron}</a>`)
+      .join('');
+    return `${back}<h1>Devices</h1><div class="card">${rows}<a class="row" href="#/settings/devices/add"><span class="title" style="color:var(--accent)">Add device</span></a></div>`;
+  }
+  if (r.startsWith('/settings/devices/')) {
+    const devices = `<a href="#/settings/devices" class="back">${icon('M15 6l-6 6 6 6', 20, '#1D4ED8', 2)}Devices</a>`;
+    const d = app.draft;
     const roles = (attrs, chosen) =>
       `<div class="card">${ROLES.map(([role, title, sub]) => `<label class="row"><span class="grow"><span class="title">${title}</span><span class="sub">${sub}</span></span>
           <input type="radio" class="pick" name="role" ${attrs} value="${role}" ${chosen === role ? 'checked' : ''}></label>`).join('')}</div>`;
-    if (page === 'device') {
+    const id = r.split('/')[3];
+    if (id !== 'add') {
       const device = st.devices.find((x) => x.id === id);
-      if (!device) return `${people}<h1>Unknown device</h1>`;
-      return `${people}<h1>${esc(device.name)}</h1>${roles(`data-role-for="${esc(id)}"`, device.role)}
-        ${id === app.device?.id ? '' : removeCard(`data-remove-device="${esc(id)}"`, 'Remove this device')}`;
-    }
-    if (page === 'pin' || r === '/settings/people/pin') {
-      const name = id && decodeURIComponent(id);
-      if (name) d.name = name;
-      return `${people}<h1>${name ? `PIN for ${esc(name)}` : 'Add PIN'}</h1><form class="field" data-pin-form>${name ? '' : input('name', 'Name')}
-        ${input('pin', `${name ? 'New PIN' : 'PIN'}, 4 to 8 digits`, 'inputmode="numeric" maxlength="8"')}${error}<button class="primary">Save</button></form>
-        ${name ? removeCard(`data-remove-user="${esc(name)}"`, 'Remove this PIN') : ''}`;
+      if (!device) return `${devices}<h1>Unknown device</h1>`;
+      return `${devices}<h1>${esc(device.name)}</h1>${renameForm(device)}
+        <div class="section-label">Role</div>${roles(`data-role-for="${esc(id)}"`, device.role)}
+        ${id === app.device?.id ? '' : `<div class="card"><button class="row" style="width:100%;border:none;background:none;color:#B91C1C;font-size:16px" data-remove-device="${esc(id)}">Remove this device</button></div>`}`;
     }
     const added = app.newDevice;
     if (added) {
-      return `${people}<h1>${esc(added.name)}</h1><div class="card qr">${added.qr}</div>
+      return `${devices}<h1>${esc(added.name)}</h1><div class="card qr">${added.qr}</div>
         <span class="hint">Scan this with the new device's camera, or open the link on it. It works for 10 minutes. Keep it private.</span>
         <div class="card"><div class="row"><span class="sub" style="overflow-wrap:anywhere;user-select:all">${esc(added.link)}</span></div></div>
-        <a href="#/settings/people" class="primary link">Done</a>`;
+        <a href="#/settings/devices" class="primary link">Done</a>`;
     }
-    return `${people}<h1>Add device</h1><form class="field" data-device-form>${input('name', 'Name, such as Hall iPad')}
-      ${roles('data-draft="role"', d.role ?? 'member')}${error}<button class="primary">Add</button></form>`;
+    return `${devices}<h1>Add device</h1><form class="field" data-device-form>
+      <input type="text" data-draft="name" value="${esc(d.name)}" placeholder="Name, such as Hall iPad" aria-label="Name" maxlength="40" autocomplete="off">
+      ${roles('data-draft="role"', d.role ?? 'member')}${d.error ? `<div class="error">${esc(d.error)}</div>` : ''}<button class="primary">Add</button></form>`;
   }
   if (r === '/settings/apple-home') {
     const row = (text) => `<div class="card"><div class="row"><span class="sub">${esc(text)}</span></div></div>`;
@@ -796,7 +853,8 @@ function settingsPage(r) {
     <div class="card">${item('/settings/home-info', 'Home Info', 'M3 11l9-7 9 7v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z')}
       ${item('/settings/timing', 'Alarm timing', 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16z M12 8v4l3 2')}
       ${item('/settings/speakers', 'Siren and speakers', 'M4 9v6h4l5 4V5L8 9z M17 9a4 4 0 0 1 0 6')}</div>
-    <div class="card">${item('/settings/people', 'People and devices', 'M9 5a3 3 0 1 0 0 6 3 3 0 0 0 0-6z M3 20a6 6 0 0 1 12 0 M16 4a3 3 0 0 1 0 6 M21 20a6 6 0 0 0-4-5.6')}
+    <div class="card">${item('/settings/devices', 'Devices', 'M9 5a3 3 0 1 0 0 6 3 3 0 0 0 0-6z M3 20a6 6 0 0 1 12 0 M16 4a3 3 0 0 1 0 6 M21 20a6 6 0 0 0-4-5.6')}
+      ${item('/settings/pins', 'PINs', 'M5 11h14v10H5z M8 11V7a4 4 0 0 1 8 0v4')}
       ${item('/settings/sensors', 'Doors and windows', 'M5 3h10v18H5z M19 8v8')}</div>
     <div class="card">${item('/settings/home-assistant', 'Home Assistant', 'M9 3v5 M15 3v5 M6 8h12v3a6 6 0 0 1-12 0z M12 17v4')}
       ${item('/settings/apple-home', 'Apple Home', 'M7 3h10v18H7z M11 18h2')}
@@ -811,7 +869,7 @@ function setupScreen() {
         app.firstDevice
           ? `<li><span class="n">1</span><span>Open the log of the Home Guard container and find <b>Code to pair your first phone</b>.</span></li>
       <li><span class="n">2</span><span>Enter the code below.</span></li>`
-          : `<li><span class="n">1</span><span>On an owner's phone, open <b>Settings > People and devices > Add device</b>.</span></li>
+          : `<li><span class="n">1</span><span>On an owner's phone, open <b>Settings > Devices > Add device</b>.</span></li>
       <li><span class="n">2</span><span>Scan its QR code with this device's camera, or paste the link below.</span></li>`
       }
       <li><span class="n">3</span><span>Add this page to your Home Screen.</span></li>
@@ -831,8 +889,8 @@ $app.addEventListener('click', (e) => {
   if (t.dataset.arm) arm(t.dataset.arm);
   else if ('disarm' in t.dataset) disarm();
   else if (t.dataset.testSpeaker) testSpeaker(t.dataset.testSpeaker);
-  else if (t.dataset.removeDevice) remove('/api/devices', { id: t.dataset.removeDevice }, 'Remove this device? It can no longer arm or disarm.');
-  else if (t.dataset.removeUser) remove('/api/users', { name: t.dataset.removeUser }, `Remove the PIN for ${t.dataset.removeUser}?`);
+  else if (t.dataset.removeDevice) remove('/api/devices', { id: t.dataset.removeDevice }, 'Remove this device? It can no longer arm or disarm.', '#/settings/devices');
+  else if (t.dataset.removePin) remove('/api/pins', { name: t.dataset.removePin }, 'Remove this PIN?', '#/settings/pins');
   else if (t.dataset.key) pressKey(t.dataset.key);
   else if ('pinOk' in t.dataset) submitPin();
   else if ('cancelPin' in t.dataset) {
@@ -860,7 +918,7 @@ $app.addEventListener('input', (e) => {
   const field = e.target.dataset?.ha;
   if (field) app.haForm[field] = e.target.value;
   const draft = e.target.dataset?.draft;
-  if (draft) app.draft[draft] = e.target.value;
+  if (draft) app.draft[draft] = e.target.value || (draft === 'expires' ? undefined : '');
 });
 
 $app.addEventListener('submit', (e) => {
@@ -869,7 +927,11 @@ $app.addEventListener('submit', (e) => {
   if ('welcomeForm' in e.target.dataset) return saveHome('#/settings/home-assistant');
   if ('nameForm' in e.target.dataset) return saveHome('#/settings');
   if ('deviceForm' in e.target.dataset) return addDevice();
-  if ('pinForm' in e.target.dataset) return addPin();
+  if ('pinForm' in e.target.dataset) {
+    const { pinForm } = e.target.dataset;
+    return savePin(route().startsWith('/settings/pins/edit/') ? pinForm : undefined);
+  }
+  if (e.target.dataset.renameForm) return renameDevice(e.target.dataset.renameForm);
   const value = new FormData(e.target).get('link')?.toString().trim() ?? '';
   if (/^\d{4}[- ]?\d{4}$/.test(value)) return pair(value);
   const join = value.match(/join=([\w-]+)/);

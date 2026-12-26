@@ -54,7 +54,8 @@ export type Sensor = {
   watch?: boolean;
 };
 
-export type User = { name: string; pinHash: string };
+/** A PIN for shared screens, named after who uses it. It stops working at `until` (ms), if set. */
+export type User = { name: string; pinHash: string; until?: number };
 
 /**
  * personal: someone's own phone, already behind Face ID or a passcode; disarms with one tap.

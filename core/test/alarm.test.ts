@@ -45,6 +45,19 @@ function setup() {
   return { core, advance, history };
 }
 
+test('an expired PIN no longer disarms', () => {
+  const { clock, advance } = fakeClock();
+  const until = clock.now() + 60_000;
+  const core = new AlarmCore(() => [{ ...users[0], until }], defaults, clock);
+  core.arm('home');
+  advance(59);
+  assert.equal(core.disarmWithPin('1234'), 'Alex');
+  core.arm('home');
+  advance(1);
+  assert.equal(core.disarmWithPin('1234'), null);
+  assert.equal(core.snapshot().state, 'armed');
+});
+
 test('arming waits for the time to leave, then arms', () => {
   const { core, advance } = setup();
   core.arm('away', { leaveSeconds: 10 });

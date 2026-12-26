@@ -69,8 +69,8 @@ Your settings and pairings are in `data`. Keep that folder.
 3. Name your home, set the exit delay and entry countdown, then connect Home Assistant (step 3).
 4. Share > Add to Home Screen.
 
-Only an owner can add devices and change settings. On an owner's phone, open Settings > People and devices > Add
-device, then scan the QR code with the new device. The code works for 10 minutes and for one device. Keep it private.
+Only an owner can add devices and change settings. On an owner's phone, open Settings > Devices > Add device,
+then scan the QR code with the new device. The code works for 10 minutes and for one device. Keep it private.
 
 | Device | Arm | Disarm | Add devices, change settings |
 | --- | --- | --- | --- |
@@ -78,8 +78,9 @@ device, then scan the QR code with the new device. The code works for 10 minutes
 | Shared screen, such as a wall tablet | yes | with a PIN | no |
 | Owner's phone | yes | one tap | yes |
 
-To change a role later, tap the device in the same list. One owner always stays. PINs for shared screens are set and
-changed there too.
+To rename a device or change its role, tap it in the same list. One owner always stays. Members can rename their own
+device in Settings. Shared screens need a PIN: add one for each person in Settings > PINs. A PIN can
+work forever or expire, for example after a month for a guest.
 
 When you update from a version without owners, the personal device that was paired first becomes the owner.
 
