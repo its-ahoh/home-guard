@@ -39,6 +39,7 @@ const app = {
   firstDevice: false, // nothing is paired yet, so the setup page takes the code from the core's log
   draft: {}, // what is typed in the add device and PIN forms
   newDevice: null, // { name, link, qr } just added
+  handover: null, // what the only owner is about to do, while choosing the next owner
   homeKit: null, // { paired, code, qr }
 };
 
@@ -358,13 +359,54 @@ async function renameDevice(id) {
 }
 
 async function changeRole(id, role) {
-  if (id === app.device?.id && !confirm('Give up the owner role on this device? It can no longer change settings.')) return render();
+  if (id === app.device?.id) {
+    if (possibleOwners().length) return askNextOwner({ role });
+    if (!confirm('Give up the owner role on this device? It can no longer change settings.')) return render();
+  }
   try {
     app.settings = await api('/api/devices', { method: 'PUT', body: JSON.stringify({ id, role }) });
   } catch (err) {
     alertLater(err.message);
   }
   render();
+}
+
+/** The members to choose from before the only owner leaves or steps down. Empty if there is another owner. */
+function possibleOwners() {
+  const others = (app.settings?.devices ?? []).filter((d) => d.id !== app.device?.id);
+  return isOwner() && !others.some((d) => d.role === 'owner') ? others.filter((d) => d.role === 'member') : [];
+}
+
+/** Opens the list of members. `then` is what happens next: { role } for this device, or { unpair: true }. */
+function askNextOwner(then) {
+  app.handover = then;
+  app.draft = { nextOwner: possibleOwners()[0].id };
+  render();
+  $app.querySelector('.sheet input')?.focus();
+}
+
+function closeHandover() {
+  app.handover = null;
+  app.draft = {};
+  render();
+}
+
+async function handOver() {
+  const { role, unpair } = app.handover;
+  const { nextOwner } = app.draft;
+  try {
+    if (unpair) {
+      await api('/api/me', { method: 'DELETE', body: JSON.stringify({ nextOwner }) });
+      app.handover = null;
+      return forgetDevice();
+    }
+    app.settings = await api('/api/devices', { method: 'PUT', body: JSON.stringify({ id: app.device.id, role, nextOwner }) });
+    closeHandover();
+  } catch (err) {
+    if (err.message === 'unpaired') return;
+    app.draft.error = err.message;
+    render();
+  }
 }
 
 async function remove(path, body, question, next) {
@@ -393,15 +435,9 @@ async function saveHome(next) {
   render();
 }
 
-/** Who takes over when this device, the only owner, is unpaired. Mirrors withoutDevice in the core. */
-function nextOwner() {
-  const others = (app.settings?.devices ?? []).filter((d) => d.id !== app.device?.id);
-  return isOwner() && !others.some((d) => d.role === 'owner') ? others.find((d) => d.role === 'member') : undefined;
-}
-
 async function unpair() {
-  const next = nextOwner();
-  if (!confirm(`Unpair this device? ${next ? `${next.name} becomes the owner. ` : ''}To use it again, an owner has to add it.`)) return;
+  if (possibleOwners().length) return askNextOwner({ unpair: true });
+  if (!confirm('Unpair this device? To use it again, an owner has to add it.')) return;
   try {
     await api('/api/me', { method: 'DELETE' });
     forgetDevice();
@@ -521,14 +557,15 @@ function shell(body) {
     (s === 'countdown' || s === 'triggered') && r !== '/'
       ? `<a href="#/" class="banner" style="background:${s === 'triggered' ? '#FEE2E2' : '#FFEDD5'};border-color:${s === 'triggered' ? '#F87171' : '#FDBA74'};text-decoration:none"><b style="color:#7F1D1D">${s === 'triggered' ? 'Alarm is on' : 'Countdown running'} · back</b></a>`
       : '';
+  const sheet = app.handover && possibleOwners().length ? handoverSheet() : '';
   return `<div class="shell">
-    <nav class="tabs">
+    <nav class="tabs" data-home="${esc(app.homeName || 'Home Guard')}" ${sheet ? 'inert' : ''}>
       ${tab('/', 'Alarm', SHIELD, r === '/')}
       ${tab('/sensors', 'Sensors', 'M5 3h10v18H5z M19 8v8', r === '/sensors')}
       ${tab('/history', 'History', 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16z M12 8v4l3 2', r === '/history')}
       ${tab('/settings', 'Settings', GEAR, r.startsWith('/settings'))}
     </nav>
-    <main class="page">${app.offline ? offlineBanner() : homeAssistantBanner()}${strip}${body}${app.toast ? `<div class="banner"><span>${esc(app.toast)}</span></div>` : ''}</main>
+    <main class="page" ${sheet ? 'inert' : ''}>${app.offline ? offlineBanner() : homeAssistantBanner()}${strip}${body}${app.toast ? `<div class="banner"><span>${esc(app.toast)}</span></div>` : ''}</main>${sheet}
   </div>`;
 }
 
@@ -722,14 +759,27 @@ function renameForm(device) {
     ${app.draft.error ? `<div class="error">${esc(app.draft.error)}</div>` : ''}<button class="primary">Save</button></form>`;
 }
 
+function handoverSheet() {
+  const { role, unpair } = app.handover;
+  const { nextOwner, error } = app.draft;
+  return `<div class="sheet-back" data-close-handover><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+    <h2 id="sheet-title">Choose the next owner</h2>
+    <form class="field" data-handover-form><div class="card">${possibleOwners()
+      .map((d) => `<label class="row"><span class="title">${esc(d.name)}</span>
+        <input type="radio" class="pick" name="nextOwner" data-draft="nextOwner" value="${esc(d.id)}" ${d.id === nextOwner ? 'checked' : ''}></label>`)
+      .join('')}</div>
+      ${error ? `<div class="error">${esc(error)}</div>` : ''}
+      <button class="primary">${unpair ? 'Unpair this device' : `Change me to ${roleLabel(role)}`}</button>
+      <button type="button" class="plain" data-cancel-handover>Cancel</button></form></div></div>`;
+}
+
 function thisDevicePage(back) {
   return `${back}<h1>${back ? 'Home Guard core' : 'Settings'}</h1><div class="card">
     <div class="row"><span class="title">Address</span><span class="value">${esc(location.host)}</span></div>
     <div class="row"><span class="title">This device</span><span class="value">${esc(app.device?.name)} · ${roleLabel(app.device?.role)}</span></div></div>
     ${isShared() || back ? '' : renameForm(app.device)}
     ${back ? '' : '<span class="hint">Only an owner can change settings.</span>'}
-    ${isShared() ? '' : '<div class="card"><button class="row" style="width:100%;border:none;background:none;color:#B91C1C;font-size:16px" data-forget>Unpair this device</button></div>'}
-    ${nextOwner() ? `<span class="hint">If you unpair it, ${esc(nextOwner().name)} becomes the owner.</span>` : ''}`;
+    ${isShared() ? '' : '<div class="card"><button class="row" style="width:100%;border:none;background:none;color:#B91C1C;font-size:16px" data-forget>Unpair this device</button></div>'}`;
 }
 
 function settingsPage(r) {
@@ -892,10 +942,12 @@ function setupScreen() {
 
 // ---------- events ----------
 $app.addEventListener('click', (e) => {
+  if ('closeHandover' in e.target.dataset) return closeHandover(); // a tap beside the sheet
   const t = e.target.closest('button, a');
   if (!t) return;
   if (t.dataset.arm) arm(t.dataset.arm);
   else if ('disarm' in t.dataset) disarm();
+  else if ('cancelHandover' in t.dataset) closeHandover();
   else if (t.dataset.testSpeaker) testSpeaker(t.dataset.testSpeaker);
   else if (t.dataset.removeDevice) remove('/api/devices', { id: t.dataset.removeDevice }, 'Remove this device? It can no longer arm or disarm.', '#/settings/devices');
   else if (t.dataset.removePin) remove('/api/pins', { name: t.dataset.removePin }, 'Remove this PIN?', '#/settings/pins');
@@ -909,6 +961,10 @@ $app.addEventListener('click', (e) => {
     app.historyFilter = t.dataset.filter;
     render();
   } else if ('forget' in t.dataset) unpair();
+});
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && app.handover) closeHandover();
 });
 
 $app.addEventListener('change', (e) => {
@@ -932,6 +988,7 @@ $app.addEventListener('input', (e) => {
 $app.addEventListener('submit', (e) => {
   e.preventDefault();
   if ('haForm' in e.target.dataset) return connectHomeAssistant();
+  if ('handoverForm' in e.target.dataset) return handOver();
   if ('welcomeForm' in e.target.dataset) return saveHome('#/settings/home-assistant');
   if ('nameForm' in e.target.dataset) return saveHome('#/settings');
   if ('deviceForm' in e.target.dataset) return addDevice();
@@ -960,6 +1017,7 @@ window.addEventListener('hashchange', () => {
   if (r === '/settings/speakers') app.speakers = null;
   app.homeKit = null;
   app.newDevice = null;
+  app.handover = null;
   app.draft = {};
   render();
 });

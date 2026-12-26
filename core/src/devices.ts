@@ -65,6 +65,13 @@ export function setRole(config: Config, device: Device, role: Role): Config {
   return { ...config, devices: config.devices.map((d) => (d.token === device.token ? withRole(d, role) : d)) };
 }
 
+/** Makes the member with this id an owner, so that an owner can leave or step down in the same go. */
+export function withNextOwner(config: Config, id: string): Config {
+  const next = config.devices.find((d) => deviceId(d) === id);
+  if (!next || roleOf(next) !== 'member') throw new Error('Choose a member as the next owner');
+  return setRole(config, next, 'owner');
+}
+
 /** Names the home, for the top of the web app. */
 export function setHomeName(config: Config, name: string): void {
   config.homeName = cleanName(name);

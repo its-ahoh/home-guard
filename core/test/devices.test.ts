@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { deviceId, newDevice, Pairing, renameDevice, roleOf, savePin, setRole, toRole, withOwner, withoutDevice } from '../src/devices.js';
+import { deviceId, newDevice, Pairing, renameDevice, roleOf, savePin, setRole, toRole, withNextOwner, withOwner, withoutDevice } from '../src/devices.js';
 import { checkPin } from '../src/pin.js';
 import { withNewHomePods, withSpeaker } from '../src/speakers.js';
 import { newConfig } from '../src/store.js';
@@ -94,6 +94,18 @@ test('when the only owner leaves, the phone paired next takes over', () => {
   assert.throws(() => withoutDevice(last, last.devices[0]), /Add another phone/);
   const withTablet = withoutDevice(left, left.devices[2]);
   assert.throws(() => withoutDevice(withTablet, withTablet.devices[1]), /Add another phone/);
+});
+
+test('an owner can name the next owner, who must be a member', () => {
+  const config = newConfig();
+  const owner = newDevice(config, 'My phone', 'owner');
+  const tablet = newDevice(config, 'Tablet', 'shared');
+  newDevice(config, 'Phone 2', 'member');
+  const third = newDevice(config, 'Phone 3', 'member');
+  const named = withNextOwner(config, deviceId(third));
+  assert.deepEqual(setRole(named, owner, 'member').devices.map(roleOf), ['member', 'shared', 'member', 'owner']);
+  assert.deepEqual(withoutDevice(named, owner).devices.map(roleOf), ['shared', 'member', 'owner']);
+  for (const id of [deviceId(tablet), deviceId(owner), 'unknown']) assert.throws(() => withNextOwner(config, id), /Choose a member/);
 });
 
 test('a renamed device stays paired and keeps its role', () => {
