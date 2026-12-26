@@ -145,7 +145,7 @@ A soft chime plays during the countdown as a reminder to disarm. The siren plays
 ## How it behaves
 
 - The countdown and exit delay are set in Settings > Alarm timing, and the name at the top in
-  Settings > Home name. A countdown of 0 starts the siren at once.
+  Settings > Home Info. A countdown of 0 starts the siren at once.
 - Only Away has an exit delay. Home arms at once.
 - Switching from Home to Away starts the exit delay. On a shared screen it doesn't, because that would
   pause the alarm without a PIN: disarm first, then arm Away.

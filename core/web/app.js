@@ -688,8 +688,8 @@ function settingsPage(r) {
   if (r === '/settings/timing') {
     return `${back}<h1>Alarm timing</h1><div class="card">${timeRows((key) => timeSelect('timing', key, st.defaults[key]))}</div>`;
   }
-  if (r === '/settings/home-name') {
-    return `${back}<h1>Home name</h1><form class="field" data-name-form>${homeNameInput()}
+  if (r === '/settings/home-info') {
+    return `${back}<h1>Home Info</h1><form class="field" data-name-form><div class="section-label">Name</div>${homeNameInput()}
       ${app.draft.error ? `<div class="error">${esc(app.draft.error)}</div>` : ''}<button class="primary">Save</button></form>`;
   }
   if (r === '/settings/speakers') {
@@ -790,17 +790,17 @@ function settingsPage(r) {
       </form>`;
   }
   if (r === '/settings/core') return thisDevicePage(back);
-  const item = (href, title, d, bg) =>
-    `<a class="row" href="#${href}"><span class="ico" style="background:${bg}">${icon(d, 18, '#fff', 2)}</span><span class="grow"><span class="title">${title}</span></span>${chevron}</a>`;
+  const item = (href, title, d) =>
+    `<a class="row" href="#${href}"><span class="ico">${icon(d, 22)}</span><span class="grow"><span class="title">${title}</span></span>${chevron}</a>`;
   return `<h1>Settings</h1>
-    <div class="card">${item('/settings/home-name', 'Home name', 'M3 11l9-7 9 7v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z', '#0F766E')}
-      ${item('/settings/timing', 'Alarm timing', 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16z M12 8v4l3 2', '#1D4ED8')}
-      ${item('/settings/speakers', 'Siren and speakers', 'M4 9v6h4l5 4V5L8 9z M17 9a4 4 0 0 1 0 6', '#C2410C')}</div>
-    <div class="card">${item('/settings/people', 'People and devices', 'M9 5a3 3 0 1 0 0 6 3 3 0 0 0 0-6z M3 20a6 6 0 0 1 12 0 M16 4a3 3 0 0 1 0 6 M21 20a6 6 0 0 0-4-5.6', '#15803D')}
-      ${item('/settings/sensors', 'Doors and windows', 'M5 3h10v18H5z M19 8v8', '#6D28D9')}</div>
-    <div class="card">${item('/settings/home-assistant', 'Home Assistant', 'M3 11l9-7 9 7v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z M12 11v6', '#0369A1')}
-      ${item('/settings/apple-home', 'Apple Home', 'M4 11l8-7 8 7v9H4z M9 20v-6h6v6', '#EA580C')}
-      ${item('/settings/core', 'Home Guard core', 'M4 4h16v7H4z M4 13h16v7H4z M8 7.5h.01 M8 16.5h.01', '#4B5563')}</div>`;
+    <div class="card">${item('/settings/home-info', 'Home Info', 'M3 11l9-7 9 7v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z')}
+      ${item('/settings/timing', 'Alarm timing', 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16z M12 8v4l3 2')}
+      ${item('/settings/speakers', 'Siren and speakers', 'M4 9v6h4l5 4V5L8 9z M17 9a4 4 0 0 1 0 6')}</div>
+    <div class="card">${item('/settings/people', 'People and devices', 'M9 5a3 3 0 1 0 0 6 3 3 0 0 0 0-6z M3 20a6 6 0 0 1 12 0 M16 4a3 3 0 0 1 0 6 M21 20a6 6 0 0 0-4-5.6')}
+      ${item('/settings/sensors', 'Doors and windows', 'M5 3h10v18H5z M19 8v8')}</div>
+    <div class="card">${item('/settings/home-assistant', 'Home Assistant', 'M9 3v5 M15 3v5 M6 8h12v3a6 6 0 0 1-12 0z M12 17v4')}
+      ${item('/settings/apple-home', 'Apple Home', 'M7 3h10v18H7z M11 18h2')}
+      ${item('/settings/core', 'Home Guard core', 'M4 4h16v7H4z M4 13h16v7H4z M8 7.5h.01 M8 16.5h.01')}</div>`;
 }
 
 function setupScreen() {

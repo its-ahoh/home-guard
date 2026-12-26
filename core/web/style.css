@@ -48,7 +48,7 @@ h1 { margin: 0; font-size: 28px; font-weight: 700; }
 .row .grow { flex-grow: 1; display: flex; flex-direction: column; gap: 2px; }
 .row .value { font-size: 15px; color: var(--faint); }
 .chev { color: #9CA3AF; }
-.ico { width: 32px; height: 32px; border-radius: 8px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.ico { display: flex; flex-shrink: 0; color: var(--muted); }
 .pill { font-size: 13px; font-weight: 600; padding: 4px 10px; border-radius: 999px; background: #E5E7EB; color: var(--muted); }
 .pill.open { background: #FFEDD5; color: #9A3412; }
 .back { display: inline-flex; align-items: center; gap: 2px; font-size: 16px; color: var(--accent); text-decoration: none; }
