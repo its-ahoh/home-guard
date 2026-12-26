@@ -7,9 +7,11 @@ RUN npm run build && npm prune --omit=dev
 
 # Alpine 3.22 has Python 3.12. pyatv crashes on Python 3.14, which newer Alpine versions have.
 FROM node:22-alpine3.22
-# pyatv's atvremote streams the alarm sound to HomePods over AirPlay
+# pyatv's atvremote streams the alarm sound to HomePods over AirPlay. pyatv 0.18.0 can't connect to them with
+# srptools 2, which pip would choose. The python3 line stops the build if the two don't fit.
 RUN apk add --no-cache python3 py3-pip build-base python3-dev libffi-dev \
- && pip3 install --no-cache-dir --break-system-packages pyatv \
+ && pip3 install --no-cache-dir --break-system-packages pyatv==0.18.0 srptools==1.0.1 \
+ && python3 -c "from pyatv.auth.hap_srp import SRPAuthHandler as H; h = H(); h.initialize(); h.step1(1234)" \
  && apk del build-base python3-dev libffi-dev \
  && atvremote --version | grep atvremote
 WORKDIR /app

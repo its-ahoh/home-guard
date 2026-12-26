@@ -23,4 +23,5 @@ test('says why a speaker did not play', () => {
   assert.match(playProblem('Authentication error: not authenticated'), /Refused/);
   assert.match(playProblem('spawn atvremote ENOENT'), /not installed/);
   assert.equal(playProblem('something else'), 'It did not play');
+  assert.equal(playProblem('Traceback:\n  File "a.py", line 1, in verify_credentials\nTypeError: wrong arguments'), 'It did not play');
 });

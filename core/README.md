@@ -138,8 +138,8 @@ For alerts on your phone, turn on notifications in the Home app for both accesso
 
 Works with any AirPlay speaker. No Apple Music needed.
 
-1. In the Home app: Home Settings > Allow Speaker & TV Access > Everyone on this network.
-2. Without Docker, install [pyatv](https://pyatv.dev): `pip3 install pyatv`. The Docker image includes it.
+1. In the Home app: Home Settings > Speakers & TV > Anyone On the Same Network, with Require Password off.
+2. Without Docker, install [pyatv](https://pyatv.dev): `pip3 install pyatv==0.18.0 srptools==1.0.1`. The Docker image includes it.
 HomePods are found and used by themselves. In Settings > Siren and speakers, switch off the ones you don't want, or
 switch on other AirPlay speakers. Test plays a soft chime, or says what is wrong.
 

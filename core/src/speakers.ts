@@ -20,8 +20,8 @@ type Sound = 'alarm' | 'countdown' | 'test';
  *   countdown -> a soft chime every 2 seconds, as a reminder to disarm    triggered -> siren at full volume, looped
  *   anything else -> stop
  *
- * Needs on each HomePod's home: Home app > Home Settings > Allow Speaker & TV Access >
- * Everyone on this network. Speakers are chosen in Settings > Siren and speakers.
+ * Needs on each HomePod's home: Home app > Home Settings > Speakers & TV >
+ * Anyone On the Same Network. Speakers are chosen in Settings > Siren and speakers.
  */
 export function startSpeakers(core: AlarmCore, getConfig: () => Config): void {
   let playing: Sound | null = null;
@@ -146,10 +146,12 @@ export async function testSpeaker(speaker: Speaker): Promise<void> {
 }
 
 export function playProblem(output: string): string {
+  // Indented lines are code from a stack trace, where words such as "credentials" mean nothing
+  const said = output.split('\n').filter((line) => !/^\s/.test(line)).join('\n');
   if (/ENOENT/.test(output)) return 'pyatv is not installed on the core';
   if (/could not find any/i.test(output)) return 'Not found on the network';
-  if (/authenticat|credentials|password|forbidden|\b(401|403|470)\b/i.test(output)) {
-    return 'Refused. In the Home app: Home Settings > Allow Speaker & TV Access > Everyone on this network';
+  if (/authenticat|credentials|password|forbidden|\b(401|403|470)\b/i.test(said)) {
+    return 'Refused. In the Home app: Home Settings > Speakers & TV > Anyone On the Same Network';
   }
   return 'It did not play';
 }
