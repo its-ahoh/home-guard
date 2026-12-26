@@ -76,7 +76,13 @@ const fmtTime = (t) => new Date(t).toLocaleTimeString([], { hour: 'numeric', min
 const fmtSeconds = (s, zero = 'Instant') => (s === 0 ? zero : s < 60 || s % 60 ? `${s} s` : `${s / 60} min`);
 const route = () => (location.hash.replace(/^#/, '') || '/').split('?')[0];
 const isShared = () => app.device?.kind === 'shared';
-const isAdmin = () => Boolean(app.device?.admin);
+const isOwner = () => app.device?.role === 'owner';
+const ROLES = [
+  ['owner', 'Owner', 'Controls everything'],
+  ['member', 'Member', 'Arms, and disarms with one tap'],
+  ['shared', 'Shared screen', 'Arms, and needs a PIN to disarm'],
+];
+const roleLabel = (role) => ROLES.find(([id]) => id === role)?.[1] ?? '';
 const homeTitle = () => `<h1>${esc(app.homeName || 'Home Guard')}</h1>`;
 
 async function api(path, options = {}) {
@@ -301,7 +307,7 @@ async function sendForm(path, body, done) {
 }
 
 const addDevice = () =>
-  sendForm('/api/devices', { name: app.draft.name, shared: app.draft.role === 'shared', admin: app.draft.role === 'admin' }, (added) => {
+  sendForm('/api/devices', { name: app.draft.name, role: app.draft.role ?? 'member' }, (added) => {
     app.newDevice = { name: app.draft.name, ...added };
   });
 
@@ -311,10 +317,21 @@ const addPin = () =>
     location.hash = '#/settings/people';
   });
 
+async function changeRole(id, role) {
+  if (id === app.device?.id && !confirm('Give up the owner role on this device? It can no longer change settings.')) return render();
+  try {
+    app.settings = await api('/api/devices', { method: 'PUT', body: JSON.stringify({ id, role }) });
+  } catch (err) {
+    alertLater(err.message);
+  }
+  render();
+}
+
 async function remove(path, body, question) {
   if (!confirm(question)) return;
   try {
     app.settings = await api(path, { method: 'DELETE', body: JSON.stringify(body) });
+    location.hash = '#/settings/people';
   } catch (err) {
     alertLater(err.message);
   }
@@ -337,7 +354,7 @@ async function saveHome(next) {
 }
 
 async function unpair() {
-  if (!confirm('Unpair this device? To use it again, an admin has to add it.')) return;
+  if (!confirm('Unpair this device? To use it again, an owner has to add it.')) return;
   try {
     await api('/api/me', { method: 'DELETE' });
     forgetDevice();
@@ -433,7 +450,7 @@ function render() {
 
 function draw() {
   if (!app.token) return ($app.innerHTML = setupScreen());
-  if (route() === '/welcome' && isAdmin()) return ($app.innerHTML = welcomeScreen());
+  if (route() === '/welcome' && isOwner()) return ($app.innerHTML = welcomeScreen());
   if (!app.snapshot) return ($app.innerHTML = app.offline ? shell(offlineBanner()) : '');
   const s = app.snapshot.state;
   if ((s === 'countdown' || s === 'triggered') && route() === '/') {
@@ -476,7 +493,7 @@ function offlineBanner() {
 function homeAssistantBanner() {
   const status = app.homeAssistant?.status;
   if (route() === '/settings/home-assistant' || (status !== 'disconnected' && status !== 'auth_failed')) return '';
-  return `<a href="#${isAdmin() ? '/settings/home-assistant' : '/'}" class="banner" style="text-decoration:none">${icon('M12 3l10 18H2z M12 10v5 M12 18h.01', 22, '#B45309', 2)}
+  return `<a href="#${isOwner() ? '/settings/home-assistant' : '/'}" class="banner" style="text-decoration:none">${icon('M12 3l10 18H2z M12 10v5 M12 18h.01', 22, '#B45309', 2)}
     <div><b>${status === 'auth_failed' ? 'Home Assistant refused the token' : "Can't reach Home Assistant"}</b><span>Doors and windows are not watched</span></div></a>`;
 }
 
@@ -510,7 +527,7 @@ function homePage() {
   if (app.homeAssistant?.status === 'not_configured' && snap.state === 'disarmed') {
     return `${homeTitle()}<div class="card status">${icon(SHIELD, 56, '#4B5563', 1.6)}
       <div class="big" style="font-size:22px">Connect Home Assistant</div><div class="sub">It provides your doors and windows</div></div>
-      ${isAdmin() ? '<a href="#/settings/home-assistant" class="primary link">Set up</a>' : ''}`;
+      ${isOwner() ? '<a href="#/settings/home-assistant" class="primary link">Set up</a>' : ''}`;
   }
   return `${homeTitle()}
     <div class="card status ${cls} ${app.offline ? 'dim' : ''}">${icon(SHIELD, 56, cls ? '#fff' : '#4B5563', 1.6)}
@@ -649,20 +666,19 @@ function welcomeScreen() {
     <form class="field" data-welcome-form>${homeNameInput()}
       <div class="card">${timeRows(time)}</div>
       ${d.error ? `<div class="error">${esc(d.error)}</div>` : ''}<button class="primary">Next</button></form>
-    <span class="hint">This phone is the admin. Only an admin can add devices and change settings.</span></div>`;
+    <span class="hint">This phone is an owner. Only owners can add devices and change settings.</span></div>`;
 }
 
 function thisDevicePage(back) {
-  const role = isAdmin() ? 'Admin' : isShared() ? 'Shared' : 'Personal';
   return `${back}<h1>${back ? 'Home Guard core' : 'Settings'}</h1><div class="card">
     <div class="row"><span class="title">Address</span><span class="value">${esc(location.host)}</span></div>
-    <div class="row"><span class="title">This device</span><span class="value">${esc(app.device?.name)} · ${role}</span></div></div>
-    ${back ? '' : '<span class="hint">Settings are on the admin device.</span>'}
+    <div class="row"><span class="title">This device</span><span class="value">${esc(app.device?.name)} · ${roleLabel(app.device?.role)}</span></div></div>
+    ${back ? '' : '<span class="hint">Only an owner can change settings.</span>'}
     ${isShared() ? '' : '<div class="card"><button class="row" style="width:100%;border:none;background:none;color:#B91C1C;font-size:16px" data-forget>Unpair this device</button></div>'}`;
 }
 
 function settingsPage(r) {
-  if (!isAdmin()) return thisDevicePage('');
+  if (!isOwner()) return thisDevicePage('');
   if (!app.settings) {
     loadSettings();
     return '<h1>Settings</h1>';
@@ -695,18 +711,16 @@ function settingsPage(r) {
     return page(rows || note('No speakers found'));
   }
   if (r === '/settings/people') {
-    const removeButton = (attr, value) => `<button class="chip" ${attr}="${esc(value)}">Remove</button>`;
+    const linkRow = (href, title, sub) => `<a class="row" href="#${href}"><span class="grow"><span class="title">${esc(title)}</span><span class="sub">${sub}</span></span>${chevron}</a>`;
     const addRow = (href, label) => `<a class="row" href="#${href}"><span class="title" style="color:var(--accent)">${label}</span></a>`;
     const devices = st.devices
-      .map((d) => {
-        const mine = d.id === app.device?.id;
-        return `<div class="row"><span class="grow"><span class="title">${esc(d.name)}</span><span class="sub">${mine ? 'This device · ' : ''}${d.admin ? 'Admin' : d.kind === 'shared' ? 'Shared' : 'Personal'}</span></span>
-          ${mine ? '' : removeButton('data-remove-device', d.id)}</div>`;
-      })
+      .map((d) => linkRow(`/settings/people/device/${d.id}`, d.name, `${d.id === app.device?.id ? 'This device · ' : ''}${roleLabel(d.role)}`))
       .join('');
-    const users = st.users.map((n) => `<div class="row"><span class="title">${esc(n)}</span>${removeButton('data-remove-user', n)}</div>`).join('');
+    const users = st.users.map((n) => linkRow(`/settings/people/pin/${encodeURIComponent(n)}`, n, 'Change PIN')).join('');
+    const missing = !st.users.length && st.devices.some((d) => d.role === 'shared');
     return `${back}<h1>People and devices</h1><div class="section-label">Devices</div><div class="card">${devices}${addRow('/settings/people/device', 'Add device')}</div>
-      <div class="section-label">PINs for shared screens</div><div class="card">${users}${addRow('/settings/people/pin', 'Add PIN')}</div>`;
+      <div class="section-label">Disarm PINs for shared screens</div><div class="card">${users}${addRow('/settings/people/pin', 'Add PIN')}</div>
+      ${missing ? '<span class="hint">Without a PIN, a shared screen can arm but not disarm.</span>' : ''}`;
   }
   if (r.startsWith('/settings/people/')) {
     const people = `<a href="#/settings/people" class="back">${icon('M15 6l-6 6 6 6', 20, '#1D4ED8', 2)}People and devices</a>`;
@@ -714,9 +728,24 @@ function settingsPage(r) {
     const input = (key, placeholder, extra = '') =>
       `<input type="text" data-draft="${key}" value="${esc(d[key])}" placeholder="${placeholder}" aria-label="${placeholder}" autocomplete="off" ${extra}>`;
     const error = d.error ? `<div class="error">${esc(d.error)}</div>` : '';
-    if (r === '/settings/people/pin') {
-      return `${people}<h1>Add PIN</h1><form class="field" data-pin-form>${input('name', 'Name')}
-        ${input('pin', 'PIN, 4 to 8 digits', 'inputmode="numeric" maxlength="8"')}${error}<button class="primary">Save</button></form>`;
+    const [, page, id] = r.match(/^\/settings\/people\/(device|pin)\/(.+)$/) ?? [];
+    const removeCard = (attr, label) =>
+      `<div class="card"><button class="row" style="width:100%;border:none;background:none;color:#B91C1C;font-size:16px" ${attr}>${label}</button></div>`;
+    const roles = (attrs, chosen) =>
+      `<div class="card">${ROLES.map(([role, title, sub]) => `<label class="row"><span class="grow"><span class="title">${title}</span><span class="sub">${sub}</span></span>
+          <input type="radio" class="pick" name="role" ${attrs} value="${role}" ${chosen === role ? 'checked' : ''}></label>`).join('')}</div>`;
+    if (page === 'device') {
+      const device = st.devices.find((x) => x.id === id);
+      if (!device) return `${people}<h1>Unknown device</h1>`;
+      return `${people}<h1>${esc(device.name)}</h1>${roles(`data-role-for="${esc(id)}"`, device.role)}
+        ${id === app.device?.id ? '' : removeCard(`data-remove-device="${esc(id)}"`, 'Remove this device')}`;
+    }
+    if (page === 'pin' || r === '/settings/people/pin') {
+      const name = id && decodeURIComponent(id);
+      if (name) d.name = name;
+      return `${people}<h1>${name ? `PIN for ${esc(name)}` : 'Add PIN'}</h1><form class="field" data-pin-form>${name ? '' : input('name', 'Name')}
+        ${input('pin', `${name ? 'New PIN' : 'PIN'}, 4 to 8 digits`, 'inputmode="numeric" maxlength="8"')}${error}<button class="primary">Save</button></form>
+        ${name ? removeCard(`data-remove-user="${esc(name)}"`, 'Remove this PIN') : ''}`;
     }
     const added = app.newDevice;
     if (added) {
@@ -726,14 +755,7 @@ function settingsPage(r) {
         <a href="#/settings/people" class="primary link">Done</a>`;
     }
     return `${people}<h1>Add device</h1><form class="field" data-device-form>${input('name', 'Name, such as Hall iPad')}
-      <div class="card">${[
-        ['personal', 'Personal phone', 'Arms, and disarms with one tap'],
-        ['shared', 'Shared screen', 'Needs a PIN to disarm'],
-        ['admin', 'Admin', 'Can also add devices and change settings'],
-      ]
-        .map(([id, title, sub]) => `<label class="row"><span class="grow"><span class="title">${title}</span><span class="sub">${sub}</span></span>
-          <input type="radio" class="pick" name="role" data-draft="role" value="${id}" ${(d.role ?? 'personal') === id ? 'checked' : ''}></label>`)
-        .join('')}</div>${error}<button class="primary">Add</button></form>`;
+      ${roles('data-draft="role"', d.role ?? 'member')}${error}<button class="primary">Add</button></form>`;
   }
   if (r === '/settings/apple-home') {
     const row = (text) => `<div class="card"><div class="row"><span class="sub">${esc(text)}</span></div></div>`;
@@ -789,7 +811,7 @@ function setupScreen() {
         app.firstDevice
           ? `<li><span class="n">1</span><span>Open the log of the Home Guard container and find <b>Code to pair your first phone</b>.</span></li>
       <li><span class="n">2</span><span>Enter the code below.</span></li>`
-          : `<li><span class="n">1</span><span>On the admin device, open <b>Settings > People and devices > Add device</b>.</span></li>
+          : `<li><span class="n">1</span><span>On an owner's phone, open <b>Settings > People and devices > Add device</b>.</span></li>
       <li><span class="n">2</span><span>Scan its QR code with this device's camera, or paste the link below.</span></li>`
       }
       <li><span class="n">3</span><span>Add this page to your Home Screen.</span></li>
@@ -828,6 +850,8 @@ $app.addEventListener('change', (e) => {
   if (key) saveTiming(key, e.target.value);
   const sensor = e.target.dataset?.watch;
   if (sensor) setWatch(sensor, e.target.checked);
+  const roleFor = e.target.dataset?.roleFor;
+  if (roleFor) changeRole(roleFor, e.target.value);
   const speaker = e.target.dataset?.speaker;
   if (speaker) setSpeaker(speaker, e.target.checked);
 });
@@ -879,7 +903,7 @@ setInterval(() => {
   if (bar && app.snapshot.countdownSeconds) bar.style.width = `${Math.round((left / app.snapshot.countdownSeconds) * 100)}%`;
 }, 250);
 
-// A paired device keeps its pairing. Otherwise an admin who opens the link for another device loses the admin rights.
+// A paired device keeps its pairing. Otherwise an owner who opens the link for another device loses the owner role.
 if (app.joinCode && !app.token) useJoinCode();
 else connect().then(() => {
   if (!app.joinCode || !app.token || app.offline) return;

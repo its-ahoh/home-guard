@@ -65,26 +65,29 @@ Your settings and pairings are in `data`. Keep that folder.
 
 1. Open `http://<address of the core>:8580` on your phone, on the same network as the core.
 2. Enter the code from the core's log: the line "Code to pair your first phone". It works for one phone. That phone
-   becomes the admin.
+   becomes the owner.
 3. Name your home, set the exit delay and entry countdown, then connect Home Assistant (step 3).
 4. Share > Add to Home Screen.
 
-Only an admin can add devices and change settings. On the admin phone, open Settings > People and devices > Add
+Only an owner can add devices and change settings. On an owner's phone, open Settings > People and devices > Add
 device, then scan the QR code with the new device. The code works for 10 minutes and for one device. Keep it private.
 
 | Device | Arm | Disarm | Add devices, change settings |
 | --- | --- | --- | --- |
-| Personal phone | yes | one tap | no |
+| Member's phone | yes | one tap | no |
 | Shared screen, such as a wall tablet | yes | with a PIN | no |
-| Admin | yes | one tap | yes |
+| Owner's phone | yes | one tap | yes |
 
-When you update from a version without admins, the personal device that was paired first becomes the admin.
+To change a role later, tap the device in the same list. One owner always stays. PINs for shared screens are set and
+changed there too.
+
+When you update from a version without owners, the personal device that was paired first becomes the owner.
 
 <details>
-<summary>From a command line, or if you lost the admin phone</summary>
+<summary>From a command line, or if you lost the owner's phone</summary>
 
 ```bash
-npm run cli -- add-device "My iPhone" --admin
+npm run cli -- add-device "My iPhone" --owner
 npm run cli -- add-device "Hall iPad" --shared
 npm run cli -- add-user Alex 2468
 ```
@@ -96,7 +99,7 @@ With Docker, replace `npm run cli --` with `docker compose run --rm home-guard-c
 ## 3. Connect Home Assistant
 
 1. In Home Assistant: your profile > Security > Long-lived access tokens > Create token.
-2. In the Home Guard web app, on the admin phone: Settings > Home Assistant. Enter the address and the token.
+2. In the Home Guard web app, on an owner's phone: Settings > Home Assistant. Enter the address and the token.
 
 Every door, window, garage door and opening sensor is then found and watched
 (`binary_sensor` entities with those device classes). Switch one off in Settings > Doors and windows.
@@ -118,7 +121,7 @@ Home Assistant in Docker on a Mac can't discover HomeKit devices. Run it in a vi
 
 ## 4. Add it to Apple Home
 
-On the admin phone, open Settings > Apple Home in the web app and scan its code in the Home app: + > Add Accessory.
+On an owner's phone, open Settings > Apple Home in the web app and scan its code in the Home app: + > Add Accessory.
 Then arm and disarm from the Home app or with Siri. This also works away from home if
 you have a home hub (HomePod or Apple TV).
 

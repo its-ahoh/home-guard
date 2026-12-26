@@ -8,13 +8,13 @@ import { checkAccess, normalizeUrl } from './homeassistant.js';
 import { HomeAssistantSensors } from './sensors.js';
 import { findSpeakers, playProblem, testSpeaker, withNewHomePods, withSpeaker } from './speakers.js';
 import { Store } from './store.js';
-import { addUser, deviceId, Pairing, setHomeName } from './devices.js';
+import { addUser, deviceId, isOnlyOwner, Pairing, roleOf, setHomeName, setRole, toRole } from './devices.js';
 import { lanAddress } from './net.js';
 import { qrSvg } from './qr.js';
 import { ArmMode, Config, Device, HistoryEntry, Snapshot } from './types.js';
 
 const MODES: ArmMode[] = ['home', 'away'];
-/** What a device may do without being an admin. */
+/** What a device may do without being an owner. */
 const EVERYONE = [
   'GET /api/state',
   'GET /api/history',
@@ -32,7 +32,7 @@ const LOCKOUT_MS = 60_000;
  * "npm run cli -- add-device <name>".
  *
  *   GET  /api/setup                 -> { firstDevice }, no token needed
- *   POST /api/pair { code, name }   -> { token }, no token needed; the code comes from a link an admin made or,
+ *   POST /api/pair { code, name }   -> { token }, no token needed; the code comes from a link an owner made or,
  *                                      for the first device, from the core's log
  *   GET  /api/state                 -> { snapshot, sensors, homeAssistant, serverTime }
  *   POST /api/arm   { mode }        -> times come from settings
@@ -44,7 +44,8 @@ const LOCKOUT_MS = 60_000;
  *   GET  /api/speakers              -> [{ id, name, on, found }], searches the network
  *   PUT  /api/speakers { id, name, on }
  *   POST /api/speakers/test { id }  -> chime on a chosen speaker, 502 if it fails
- *   POST /api/devices { name, shared, admin } -> { link, qr }, good for 10 minutes; DELETE { id }
+ *   POST /api/devices { name, role } -> { link, qr }, good for 10 minutes; PUT { id, role }; DELETE { id }
+ *                                      role: owner, member or shared
  *   DELETE /api/me                  -> unpairs the device that asks
  *   POST /api/users { name, pin }; DELETE { name }
  *   GET  /api/homekit               -> { paired, code?, qr? }
@@ -53,7 +54,7 @@ const LOCKOUT_MS = 60_000;
  *   WS   /api/events?token=...      -> { type: 'state', snapshot } | { type: 'history', entry }
  *                                      | { type: 'sensors', sensors, homeAssistant }
  *
- * Without admin rights a device can only do what EVERYONE lists: see the state and history, arm, disarm, unpair.
+ * A device that isn't an owner can only do what EVERYONE lists: see the state and history, arm, disarm, unpair.
  *
  * Everything outside /api/ is the web app in web/, served without a token; it pairs
  * through the link "add-device" prints (http://<core>:8580/#pair=<token>).
@@ -79,7 +80,7 @@ export function startApi(
     ...sensorsBody(),
     defaults: getConfig().defaults,
     homeName: getConfig().homeName ?? '',
-    device: { id: deviceId(device), name: device.name, kind: device.kind ?? 'personal', admin: Boolean(device.admin) },
+    device: { id: deviceId(device), name: device.name, kind: device.kind ?? 'personal', role: roleOf(device) },
     serverTime: Date.now(),
   });
 
@@ -98,13 +99,12 @@ export function startApi(
       }
       const device = deviceFor(req.headers.authorization?.replace(/^Bearer\s+/i, ''));
       if (!device) return reply(res, 401, { error: 'Unknown device. Pair this phone first.' });
-      if (!device.admin && !EVERYONE.includes(`${req.method} ${url.pathname}`)) {
-        return reply(res, 403, { error: 'Only an admin device can do this' });
+      if (roleOf(device) !== 'owner' && !EVERYONE.includes(`${req.method} ${url.pathname}`)) {
+        return reply(res, 403, { error: 'Only an owner can do this' });
       }
       if (req.method === 'DELETE' && url.pathname === '/api/me') {
-        const { devices } = getConfig();
-        if (device.admin && devices.filter((d) => d.admin).length === 1) {
-          return reply(res, 409, { error: 'This is the only admin device. Add another admin first.' });
+        if (isOnlyOwner(getConfig(), device)) {
+          return reply(res, 409, { error: 'This is the only owner. Make another device an owner first.' });
         }
         removeDevice(device);
         return reply(res, 204, null);
@@ -230,10 +230,16 @@ export function startApi(
         const body = await readJson(req);
         const config = structuredClone(getConfig());
         if (req.method === 'POST' && url.pathname === '/api/devices') {
-          const kind = body.shared ? 'shared' : 'personal';
-          const code = pairing.invite(String(body.name ?? ''), { kind, admin: Boolean(body.admin) && kind === 'personal' });
+          const code = pairing.invite(String(body.name ?? ''), toRole(body.role));
           const link = `http://${await linkHost(req, config.api.port)}/#join=${code}`;
           return reply(res, 200, { link, qr: qrSvg(link) });
+        }
+        if (req.method === 'PUT' && url.pathname === '/api/devices') {
+          const changed = config.devices.find((d) => deviceId(d) === body.id);
+          if (!changed) return reply(res, 404, { error: 'Unknown device' });
+          setConfig(setRole(config, changed, toRole(body.role)));
+          disconnect(changed); // it reconnects and gets its new role
+          return reply(res, 200, settingsBody(getConfig()));
         }
         if (req.method === 'DELETE' && url.pathname === '/api/devices') {
           const gone = config.devices.find((d) => deviceId(d) === body.id);
@@ -288,10 +294,12 @@ export function startApi(
     });
   });
 
+  const disconnect = (d: Device) => wss.clients.forEach((c) => sockets.get(c) === d.token && c.close());
+
   const removeDevice = (gone: Device) => {
     const config = getConfig();
     setConfig({ ...config, devices: config.devices.filter((d) => d.token !== gone.token) });
-    wss.clients.forEach((c) => sockets.get(c) === gone.token && c.close());
+    disconnect(gone);
   };
 
   const broadcast = (msg: unknown) => {
@@ -312,7 +320,7 @@ function settingsBody(config: Config) {
     defaults: config.defaults,
     homeName: config.homeName ?? '',
     speakers: (config.speakers ?? []).map((s) => s.name),
-    devices: config.devices.map((d) => ({ id: deviceId(d), name: d.name, kind: d.kind ?? 'personal', admin: Boolean(d.admin) })),
+    devices: config.devices.map((d) => ({ id: deviceId(d), name: d.name, role: roleOf(d) })),
     users: config.users.map((u) => u.name),
   };
 }

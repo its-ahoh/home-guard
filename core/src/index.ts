@@ -1,6 +1,6 @@
 import { AlarmCore } from './alarm.js';
 import { startApi } from './api.js';
-import { withAdmin } from './devices.js';
+import { withOwner } from './devices.js';
 import { HaStatus, HomeAssistantClient } from './homeassistant.js';
 import { homeKitSetup, startHomeKit } from './homekit.js';
 import { startPush } from './push.js';
@@ -26,8 +26,8 @@ if (start.sensors.some((s) => !s.id.includes('.'))) {
   store.saveConfig({ ...start, sensors: start.sensors.filter((s) => s.id.includes('.')) });
 }
 
-const withFirstAdmin = withAdmin(getConfig());
-if (withFirstAdmin) store.saveConfig(withFirstAdmin);
+const withFirstOwner = withOwner(getConfig());
+if (withFirstOwner) store.saveConfig(withFirstOwner);
 
 const core = new AlarmCore(() => getConfig().users, { ...start.defaults }, undefined, store.loadState());
 core.on('change', (s) => store.saveState(s));

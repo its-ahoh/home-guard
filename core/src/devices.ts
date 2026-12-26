@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { hashPin } from './pin.js';
-import { Config, Device, DeviceKind } from './types.js';
+import { Config, Device } from './types.js';
 
 const MAX_NAME = 40;
 
@@ -10,21 +10,48 @@ function cleanName(name: string): string {
   return clean;
 }
 
-export type DeviceRole = { kind: DeviceKind; admin: boolean };
+/** owner: controls everything. member: arms, and disarms with one tap. shared: arms, and needs a PIN to disarm. */
+export const ROLES = ['owner', 'member', 'shared'] as const;
+export type Role = (typeof ROLES)[number];
+
+export const roleOf = (d: Device): Role => (d.kind === 'shared' ? 'shared' : d.owner ? 'owner' : 'member');
+
+/** Checks a role that came from outside. */
+export function toRole(value: unknown): Role {
+  const role = ROLES.find((r) => r === value);
+  if (!role) throw new Error('role must be owner, member or shared');
+  return role;
+}
+
+const withRole = ({ owner, ...d }: Device, role: Role): Device => ({
+  ...d,
+  kind: role === 'shared' ? 'shared' : 'personal',
+  ...(role === 'owner' ? { owner: true } : {}),
+});
 
 /** Adds a device to the config and returns it. Its token pairs it and is never shown again. */
-export function newDevice(config: Config, name: string, role: DeviceRole): Device {
-  const device: Device = { name: cleanName(name), token: randomBytes(24).toString('base64url'), kind: role.kind };
-  if (role.admin && role.kind !== 'shared') device.admin = true;
+export function newDevice(config: Config, name: string, role: Role): Device {
+  const device = withRole({ name: cleanName(name), token: randomBytes(24).toString('base64url') }, role);
   config.devices = [...config.devices, device];
   return device;
 }
 
-/** Before there were admins, every personal device could change everything. The first one paired becomes the admin. */
-export function withAdmin(config: Config): Config | undefined {
+/** Before there were owners, every personal device could change everything. The first one paired becomes the owner. */
+export function withOwner(config: Config): Config | undefined {
   const first = config.devices.find((d) => d.kind !== 'shared');
-  if (!first || config.devices.some((d) => d.admin)) return undefined;
-  return { ...config, devices: config.devices.map((d) => (d === first ? { ...d, admin: true } : d)) };
+  if (!first || config.devices.some((d) => d.owner)) return undefined;
+  return { ...config, devices: config.devices.map((d) => (d === first ? { ...d, owner: true } : d)) };
+}
+
+/** True if nobody could change settings any more without this device. */
+export function isOnlyOwner(config: Config, device: Device): boolean {
+  return roleOf(device) === 'owner' && config.devices.filter((d) => roleOf(d) === 'owner').length === 1;
+}
+
+/** Changes what a device that is already paired may do. */
+export function setRole(config: Config, device: Device, role: Role): Config {
+  if (role !== 'owner' && isOnlyOwner(config, device)) throw new Error('This is the only owner. Make another device an owner first.');
+  return { ...config, devices: config.devices.map((d) => (d.token === device.token ? withRole(d, role) : d)) };
 }
 
 /** Names the home, for the top of the web app. */
@@ -48,15 +75,15 @@ const VALID_MS = 10 * 60_000;
 /**
  * Lets new devices in. Anyone at home can open the web page, so a device needs one of these:
  *
- * - The first device: the code in the core's log. It becomes the admin, and then the code stops working.
- * - Any other device: a link an admin made in Settings.
+ * - The first device: the code in the core's log. It becomes the owner, and then the code stops working.
+ * - Any other device: a link an owner made in Settings.
  *
  * Links stop working after 10 minutes, so an old photo of a QR code is worthless. Until then the same
  * code gives the same device again: an iPhone needs that when the page moves to the Home Screen.
  */
 export class Pairing {
   readonly firstCode = String(randomInt(1e8)).padStart(8, '0').replace(/(\d{4})/, '$1-');
-  private invites = new Map<string, { name: string; role: DeviceRole; until: number; token?: string }>();
+  private invites = new Map<string, { name: string; role: Role; until: number; token?: string }>();
   private wrong = 0;
   private lockedUntil = 0;
 
@@ -74,7 +101,7 @@ export class Pairing {
   }
 
   /** Returns the code for a new device. The device is added when it uses the code. */
-  invite(name: string, role: DeviceRole): string {
+  invite(name: string, role: Role): string {
     const code = randomBytes(24).toString('base64url');
     this.invites.set(code, { name: cleanName(name), role, until: this.now() + VALID_MS });
     return code;
@@ -91,7 +118,7 @@ export class Pairing {
       return (invite.token ??= this.add(invite.name, invite.role));
     }
     if (!/^\d{8}$/.test(digits)) throw new Error('This link has expired. Make a new one in Settings.');
-    if (!this.open) throw new Error('Add this device from the admin device');
+    if (!this.open) throw new Error('Add this device from an owner device');
     if (this.now() < this.lockedUntil) throw new Error('Too many wrong codes. Try again in a minute.');
     if (!timingSafeEqual(Buffer.from(digits), Buffer.from(this.firstCode.replace('-', '')))) {
       if (++this.wrong >= 5) {
@@ -100,13 +127,13 @@ export class Pairing {
       }
       throw new Error('Wrong code');
     }
-    const role: DeviceRole = { kind: 'personal', admin: true };
+    const role = 'owner';
     const token = this.add(name, role);
     this.invites.set(digits, { name, role, until: this.now() + VALID_MS, token });
     return token;
   }
 
-  private add(name: string, role: DeviceRole): string {
+  private add(name: string, role: Role): string {
     const config = structuredClone(this.getConfig());
     const { token } = newDevice(config, name, role);
     this.setConfig(config);

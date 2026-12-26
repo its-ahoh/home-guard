@@ -67,7 +67,7 @@ export type Device = {
   token: string;
   kind?: DeviceKind;
   /** May change settings and add devices and people. The first paired device is one. Never a shared screen. */
-  admin?: boolean;
+  owner?: boolean;
   pushToken?: string;
 };
 
