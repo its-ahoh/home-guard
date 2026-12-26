@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { AlarmCore } from './alarm.js';
 import { Config, Snapshot, Speaker } from './types.js';
 
-const SOUNDS = join(fileURLToPath(new URL('.', import.meta.url)), '..', 'sounds');
+const ROOT = join(fileURLToPath(new URL('.', import.meta.url)), '..');
 
 /** Percent. Quiet, but heard in the same room. */
 const COUNTDOWN_VOLUME = 25;
@@ -15,7 +15,7 @@ type Sound = 'alarm' | 'countdown' | 'test';
 
 /**
  * Plays the alarm on HomePods and AirPlay speakers without Apple Music: it streams the
- * core's own sound files over AirPlay with pyatv's atvremote (https://pyatv.dev).
+ * core's own sound files over AirPlay with play.py, which uses pyatv (https://pyatv.dev).
  *
  *   countdown -> a soft chime every 2 seconds, as a reminder to disarm    triggered -> siren at full volume, looped
  *   anything else -> stop
@@ -35,10 +35,10 @@ export function startSpeakers(core: AlarmCore, getConfig: () => Config): void {
 
   const playOn = (speaker: Speaker, sound: Sound, volume: number) => {
     const args = playArgs(speaker, sound, volume);
-    const proc = spawn('atvremote', args, { stdio: ['ignore', 'ignore', 'pipe'] });
+    const proc = spawn('python3', args, { stdio: ['ignore', 'ignore', 'pipe'] });
     procs.push(proc);
     proc.stderr?.on('data', (d) => console.warn(`[speakers] ${speaker.id}: ${String(d).trim()}`));
-    proc.on('error', (err) => console.warn(`[speakers] cannot run atvremote: ${err.message}. Install pyatv.`));
+    proc.on('error', (err) => console.warn(`[speakers] cannot run play.py: ${err.message}. Install Python and pyatv.`));
     proc.on('exit', (code) => {
       const stopped = !procs.includes(proc);
       procs = procs.filter((p) => p !== proc);
@@ -65,14 +65,9 @@ export function startSpeakers(core: AlarmCore, getConfig: () => Config): void {
   });
 }
 
-/** Arguments for atvremote. It exits with an error code when the speaker is missing or refuses. */
+/** Runs play.py. It exits with an error code when the speaker is missing or refuses. */
 function playArgs(speaker: Speaker, sound: Sound, volume: number): string[] {
-  return [
-    ...(speaker.address ? ['-s', speaker.address] : []),
-    '--id', speaker.id,
-    `set_volume=${volume}`,
-    `stream_file=${join(SOUNDS, `${sound}.wav`)}`,
-  ];
+  return [join(ROOT, 'play.py'), speaker.id, speaker.address ?? '', String(volume), join(ROOT, 'sounds', `${sound}.wav`)];
 }
 
 type FoundDevice = {
@@ -138,7 +133,7 @@ export function watchForHomePods(getConfig: () => Config, setConfig: (c: Config)
 /** Plays the countdown chime once, as loud as in a countdown. Rejects with a message for the settings screen. */
 export async function testSpeaker(speaker: Speaker): Promise<void> {
   try {
-    await run('atvremote', playArgs(speaker, 'test', speaker.countdownVolume ?? COUNTDOWN_VOLUME), 30_000);
+    await run('python3', playArgs(speaker, 'test', speaker.countdownVolume ?? COUNTDOWN_VOLUME), 30_000);
   } catch (err) {
     console.warn(`[speakers] test on ${speaker.name}: ${(err as Error).message}`);
     throw new Error(playProblem((err as Error).message));
@@ -147,17 +142,22 @@ export async function testSpeaker(speaker: Speaker): Promise<void> {
 
 export function playProblem(output: string): string {
   // Indented lines are code from a stack trace, where words such as "credentials" mean nothing
-  const said = output.split('\n').filter((line) => !/^\s/.test(line)).join('\n');
-  if (/ENOENT/.test(output)) return 'pyatv is not installed on the core';
+  const lines = output.split('\n').filter((line) => line && !/^(\s|Command failed)/.test(line));
+  const said = lines.join('\n');
+  if (/ENOENT|No module named/.test(output)) return 'pyatv is not installed on the core';
   if (/could not find any/i.test(output)) return 'Not found on the network';
   if (/authenticat|credentials|password|forbidden|\b(401|403|470)\b/i.test(said)) {
     return 'Refused. In the Home app: Home Settings > Speakers & TV > Anyone On the Same Network';
   }
-  return 'It did not play';
+  const reason = lines.at(-1)?.replace(/^[\w.]+\.(?=\w+(:|$))/, '').slice(0, 120);
+  return reason ? `It did not play (${reason})` : 'It did not play';
 }
 
 function run(command: string, args: string[], timeout: number): Promise<{ stdout: string }> {
   return new Promise((resolve, reject) => {
-    execFile(command, args, { timeout }, (err, stdout, stderr) => (err ? reject(new Error(`${err.message}\n${stderr}`)) : resolve({ stdout })));
+    execFile(command, args, { timeout }, (err, stdout, stderr) => {
+      if (!err) resolve({ stdout });
+      else reject(new Error(err.killed ? `No answer in ${timeout / 1000} seconds` : `${err.message}\n${stderr}`));
+    });
   });
 }

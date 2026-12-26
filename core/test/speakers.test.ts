@@ -21,7 +21,9 @@ test('lists speakers that can play a file, and no Macs', () => {
 test('says why a speaker did not play', () => {
   assert.match(playProblem('ERROR Could not find any Apple TV on current network'), /Not found/);
   assert.match(playProblem('Authentication error: not authenticated'), /Refused/);
-  assert.match(playProblem('spawn atvremote ENOENT'), /not installed/);
-  assert.equal(playProblem('something else'), 'It did not play');
-  assert.equal(playProblem('Traceback:\n  File "a.py", line 1, in verify_credentials\nTypeError: wrong arguments'), 'It did not play');
+  assert.match(playProblem('spawn python3 ENOENT'), /not installed/);
+  assert.match(playProblem("Command failed: python3 play.py\nModuleNotFoundError: No module named 'pyatv'"), /not installed/);
+  assert.equal(playProblem('Command failed: python3 play.py a b\n'), 'It did not play');
+  assert.equal(playProblem('No answer in 30 seconds'), 'It did not play (No answer in 30 seconds)');
+  assert.equal(playProblem('Traceback:\n  File "a.py", line 1, in verify_credentials\nlib.errors.HttpError: code 400\n'), 'It did not play (HttpError: code 400)');
 });
