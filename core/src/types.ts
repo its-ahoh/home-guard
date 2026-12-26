@@ -78,10 +78,9 @@ export type Speaker = {
   id: string;
   /** IP address, to skip discovery (optional). */
   address?: string;
-  /** Percent; defaults 100 for the alarm, 25 for the countdown chime. */
-  alarmVolume?: number;
-  countdownVolume?: number;
 };
+
+export type Volumes = { alarm: number; countdown: number };
 
 export type Config = {
   /** Shown in the Home app. */
@@ -93,6 +92,8 @@ export type Config = {
   sensors: Sensor[];
   /** HomePods and AirPlay speakers that play the alarm. */
   speakers?: Speaker[];
+  /** Percent, the same on every speaker. Unset: DEFAULT_VOLUMES. */
+  volumes?: Volumes;
   /** Ids of HomePods switched off in Settings. Any other HomePod that is found is used by itself. */
   speakersOff?: string[];
   users: User[];

@@ -6,7 +6,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { AlarmCore, clampSeconds } from './alarm.js';
 import { checkAccess, normalizeUrl } from './homeassistant.js';
 import { HomeAssistantSensors } from './sensors.js';
-import { findSpeakers, playProblem, testSpeaker, withNewHomePods, withSpeaker } from './speakers.js';
+import { findSpeakers, playProblem, testSpeaker, volumesOf, withNewHomePods, withSpeaker, withVolumes } from './speakers.js';
 import { Store } from './store.js';
 import { deviceId, Pairing, renameDevice, roleOf, savePin, setHomeName, setRole, toRole, withNextOwner, withoutDevice } from './devices.js';
 import { lanAddress } from './net.js';
@@ -38,8 +38,8 @@ const LOCKOUT_MS = 60_000;
  *   GET  /api/state                 -> { snapshot, sensors, homeAssistant, serverTime }
  *   POST /api/arm   { mode }        -> times come from settings
  *   POST /api/disarm { pin? }       -> personal devices need no PIN; shared ones: 403 wrong PIN, 429 locked out
- *   GET  /api/settings              -> { defaults, homeName, speakers, devices, pins }
- *   PUT  /api/settings { leaveSeconds?, countdownSeconds?, homeName? }
+ *   GET  /api/settings              -> { defaults, homeName, speakers, volumes, devices, pins }
+ *   PUT  /api/settings { leaveSeconds?, countdownSeconds?, homeName?, volumes?: { alarm?, countdown? } }
  *   PUT  /api/home-assistant { url, token }   -> checked before it is saved
  *   PUT  /api/sensors { id, watch }           -> while disarmed
  *   GET  /api/speakers              -> [{ id, name, on, found }], searches the network
@@ -168,7 +168,7 @@ export function startApi(
       if (req.method === 'PUT' && url.pathname === '/api/settings') {
         const body = await readJson(req);
         const config = getConfig();
-        const named = structuredClone(config);
+        const named = structuredClone(body.volumes ? withVolumes(config, body.volumes as object) : config);
         if (body.homeName !== undefined) setHomeName(named, String(body.homeName));
         const pick = (v: unknown, old: number) => (v === undefined || v === null ? old : clampSeconds(Number(v)));
         setConfig({
@@ -226,7 +226,7 @@ export function startApi(
           if (!speaker) return reply(res, 404, { error: 'Switch the speaker on first' });
           if (['countdown', 'triggered'].includes(core.snapshot().state)) return reply(res, 409, { error: 'Disarm first' });
           try {
-            await testSpeaker(speaker);
+            await testSpeaker(speaker, volumesOf(getConfig()).countdown);
           } catch (err) {
             return reply(res, 502, { error: (err as Error).message });
           }
@@ -339,6 +339,7 @@ function settingsBody(config: Config) {
     defaults: config.defaults,
     homeName: config.homeName ?? '',
     speakers: (config.speakers ?? []).map((s) => s.name),
+    volumes: volumesOf(config),
     devices: config.devices.map((d) => ({ id: deviceId(d), name: d.name, role: roleOf(d) })),
     pins: config.users.map((u) => ({ name: u.name, until: u.until ?? null })),
   };

@@ -2,12 +2,12 @@ import { ChildProcess, execFile, spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AlarmCore } from './alarm.js';
-import { Config, Snapshot, Speaker } from './types.js';
+import { Config, Snapshot, Speaker, Volumes } from './types.js';
 
 const ROOT = join(fileURLToPath(new URL('.', import.meta.url)), '..');
 
-/** Percent. Quiet, but heard in the same room. */
-const COUNTDOWN_VOLUME = 25;
+/** The chime is quiet, but heard in the same room. */
+const DEFAULT_VOLUMES: Volumes = { alarm: 100, countdown: 25 };
 
 const RETRY_MS = 2_000;
 
@@ -17,7 +17,7 @@ type Sound = 'alarm' | 'countdown' | 'test';
  * Plays the alarm on HomePods and AirPlay speakers without Apple Music: it streams the
  * core's own sound files over AirPlay with play.py, which uses pyatv (https://pyatv.dev).
  *
- *   countdown -> a soft chime every 2 seconds, as a reminder to disarm    triggered -> siren at full volume, looped
+ *   countdown -> a soft chime every 2 seconds, as a reminder to disarm    triggered -> siren, looped
  *   anything else -> stop
  *
  * Needs on each HomePod's home: Home app > Home Settings > Speakers & TV >
@@ -33,8 +33,8 @@ export function startSpeakers(core: AlarmCore, getConfig: () => Config): void {
     procs = [];
   };
 
-  const playOn = (speaker: Speaker, sound: Sound, volume: number) => {
-    const args = playArgs(speaker, sound, volume);
+  const playOn = (speaker: Speaker, sound: 'alarm' | 'countdown') => {
+    const args = playArgs(speaker, sound, volumesOf(getConfig())[sound]);
     const proc = spawn('python3', args, { stdio: ['ignore', 'ignore', 'pipe'] });
     procs.push(proc);
     proc.stderr?.on('data', (d) => console.warn(`[speakers] ${speaker.id}: ${String(d).trim()}`));
@@ -44,18 +44,18 @@ export function startSpeakers(core: AlarmCore, getConfig: () => Config): void {
       procs = procs.filter((p) => p !== proc);
       if (stopped) return;
       // Loop the sound for as long as the state lasts. Wait a little before trying again after a failure.
-      const again = () => playing === sound && playOn(speaker, sound, volume);
+      const again = () => playing === sound && playOn(speaker, sound);
       if (code === 0) again();
       else setTimeout(again, RETRY_MS);
     });
   };
 
-  const play = (sound: Sound) => {
+  const play = (sound: 'alarm' | 'countdown') => {
     if (playing === sound) return;
     stop();
     playing = sound;
     const { speakers = [] } = getConfig();
-    for (const s of speakers) playOn(s, sound, sound === 'alarm' ? s.alarmVolume ?? 100 : s.countdownVolume ?? COUNTDOWN_VOLUME);
+    for (const s of speakers) playOn(s, sound);
   };
 
   core.on('change', (s: Snapshot) => {
@@ -63,6 +63,17 @@ export function startSpeakers(core: AlarmCore, getConfig: () => Config): void {
     else if (s.state === 'countdown') play('countdown');
     else stop();
   });
+}
+
+export function volumesOf(config: Config): Volumes {
+  return { ...DEFAULT_VOLUMES, ...config.volumes };
+}
+
+/** Takes percentages from the settings screen. Never 0: a silent siren should be a speaker switched off. */
+export function withVolumes(config: Config, wanted: Partial<Record<keyof Volumes, unknown>>): Config {
+  const old = volumesOf(config);
+  const pick = (v: unknown, now: number) => (Number.isFinite(v) ? Math.min(100, Math.max(5, Math.round(v as number))) : now);
+  return { ...config, volumes: { alarm: pick(wanted.alarm, old.alarm), countdown: pick(wanted.countdown, old.countdown) } };
 }
 
 /** Runs play.py. It exits with an error code when the speaker is missing or refuses. */
@@ -131,9 +142,9 @@ export function watchForHomePods(getConfig: () => Config, setConfig: (c: Config)
 }
 
 /** Plays the countdown chime once, as loud as in a countdown. Rejects with a message for the settings screen. */
-export async function testSpeaker(speaker: Speaker): Promise<void> {
+export async function testSpeaker(speaker: Speaker, volume: number): Promise<void> {
   try {
-    await run('python3', playArgs(speaker, 'test', speaker.countdownVolume ?? COUNTDOWN_VOLUME), 30_000);
+    await run('python3', playArgs(speaker, 'test', volume), 30_000);
   } catch (err) {
     console.warn(`[speakers] test on ${speaker.name}: ${(err as Error).message}`);
     throw new Error(playProblem((err as Error).message));

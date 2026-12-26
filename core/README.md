@@ -143,7 +143,8 @@ Works with any AirPlay speaker. No Apple Music needed.
 HomePods are found and used by themselves. In Settings > Siren and speakers, switch off the ones you don't want, or
 switch on other AirPlay speakers. Test plays a soft chime, or says what is wrong.
 
-A soft chime plays during the countdown as a reminder to disarm. The siren plays at full volume during the alarm.
+A soft chime plays during the countdown as a reminder to disarm, and the siren during the alarm. Set how loud each one
+is under Volume on the same page. The siren starts out at full volume.
 
 ## How it behaves
 

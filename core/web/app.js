@@ -253,6 +253,15 @@ async function saveTiming(key, value) {
   render();
 }
 
+async function saveVolume(sound, value) {
+  try {
+    app.settings = await api('/api/settings', { method: 'PUT', body: JSON.stringify({ volumes: { [sound]: Number(value) } }) });
+  } catch (err) {
+    alertLater(err.message);
+  }
+  render();
+}
+
 async function connectHomeAssistant() {
   const form = app.haForm;
   form.busy = true;
@@ -737,6 +746,11 @@ function timeSelect(attr, key, value) {
     .join('')}</select>`;
 }
 
+function volumeRow(sound, title, value) {
+  return `<label class="row"><span class="grow"><span class="volume-head"><span class="title">${title}</span><span class="value">${value}%</span></span>
+    <input type="range" min="5" max="100" step="5" value="${value}" data-volume="${sound}" aria-label="${title} volume"></span></label>`;
+}
+
 function homeNameInput() {
   const name = app.draft.homeName ?? app.homeName;
   return `<input type="text" data-draft="homeName" value="${esc(name)}" placeholder="Home name, such as Maple Street" aria-label="Home name" maxlength="40" autocomplete="off">`;
@@ -799,7 +813,9 @@ function settingsPage(r) {
   }
   if (r === '/settings/speakers') {
     const note = (text) => `<div class="row"><span class="sub">${esc(text)}</span></div>`;
-    const page = (rows) => `${back}<h1>Siren and speakers</h1><div class="card">${rows}</div>`;
+    const page = (rows) => `${back}<h1>Siren and speakers</h1><div class="card">${rows}</div>
+      <div class="section-label">Volume</div><div class="card">${volumeRow('countdown', 'Countdown chime', st.volumes.countdown)}${volumeRow('alarm', 'Siren', st.volumes.alarm)}</div>
+      <span class="hint">For all speakers. Test plays the countdown chime.</span>`;
     if (!app.speakers) loadSpeakers();
     const { list, error } = app.speakers;
     if (error) return page(note(error));
@@ -976,11 +992,14 @@ $app.addEventListener('change', (e) => {
   if (roleFor) changeRole(roleFor, e.target.value);
   const speaker = e.target.dataset?.speaker;
   if (speaker) setSpeaker(speaker, e.target.checked);
+  const sound = e.target.dataset?.volume;
+  if (sound) saveVolume(sound, e.target.value);
 });
 
 $app.addEventListener('input', (e) => {
   const field = e.target.dataset?.ha;
   if (field) app.haForm[field] = e.target.value;
+  if (e.target.dataset?.volume) e.target.closest('.row').querySelector('.value').textContent = `${e.target.value}%`;
   const draft = e.target.dataset?.draft;
   if (draft) app.draft[draft] = e.target.value || (draft === 'expires' ? undefined : '');
 });
