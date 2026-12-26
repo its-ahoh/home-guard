@@ -78,8 +78,9 @@ then scan the QR code with the new device. The code works for 10 minutes and for
 | Shared screen, such as a wall tablet | yes | with a PIN | no |
 | Owner's phone | yes | one tap | yes |
 
-To rename a device or change its role, tap it in the same list. One owner always stays. Members can rename their own
-device in Settings. Shared screens need a PIN: add one for each person in Settings > PINs. A PIN can
+To rename a device or change its role, tap it in the same list. Only an owner can make someone else an owner. If
+the only owner is unpaired, the phone that was paired next becomes the owner. Members can rename their own device in
+Settings. Shared screens need a PIN: add one for each person in Settings > PINs. A PIN can
 work forever or expire, for example after a month for a guest.
 
 When you update from a version without owners, the personal device that was paired first becomes the owner.

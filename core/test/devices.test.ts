@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { deviceId, newDevice, Pairing, renameDevice, roleOf, savePin, setRole, toRole, withOwner } from '../src/devices.js';
+import { deviceId, newDevice, Pairing, renameDevice, roleOf, savePin, setRole, toRole, withOwner, withoutDevice } from '../src/devices.js';
 import { checkPin } from '../src/pin.js';
 import { withNewHomePods, withSpeaker } from '../src/speakers.js';
 import { newConfig } from '../src/store.js';
@@ -72,6 +72,28 @@ test('a role can change later, but one owner always stays', () => {
   assert.throws(() => setRole(config, config.devices[1], 'shared'), /only owner/);
   assert.deepEqual(config.devices.map((d) => d.token), [phone.token, tablet.token], 'stays paired');
   assert.throws(() => toRole('admin'), /role/);
+});
+
+test('when the only owner leaves, the phone paired next takes over', () => {
+  const config = newConfig();
+  const owner = newDevice(config, 'My phone', 'owner');
+  const tablet = newDevice(config, 'Tablet', 'shared');
+  const second = newDevice(config, 'Phone 2', 'member');
+  newDevice(config, 'Phone 3', 'member');
+  const roles = (c: typeof config) => c.devices.map((d) => `${d.name}: ${roleOf(d)}`);
+  const left = withoutDevice(config, owner);
+  assert.deepEqual(roles(left), ['Tablet: shared', 'Phone 2: owner', 'Phone 3: member']);
+
+  // With another owner around, nobody is promoted.
+  assert.deepEqual(roles(withoutDevice(setRole(config, config.devices[3], 'owner'), owner)), ['Tablet: shared', 'Phone 2: member', 'Phone 3: owner']);
+  // Nor when somebody else leaves.
+  assert.deepEqual(roles(withoutDevice(config, second)), ['My phone: owner', 'Tablet: shared', 'Phone 3: member']);
+  // A shared screen never becomes the owner, so the last phone stays.
+  const last = withoutDevice(withoutDevice(left, left.devices[2]), tablet);
+  assert.deepEqual(roles(last), ['Phone 2: owner']);
+  assert.throws(() => withoutDevice(last, last.devices[0]), /Add another phone/);
+  const withTablet = withoutDevice(left, left.devices[2]);
+  assert.throws(() => withoutDevice(withTablet, withTablet.devices[1]), /Add another phone/);
 });
 
 test('a renamed device stays paired and keeps its role', () => {

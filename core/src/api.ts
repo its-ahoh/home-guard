@@ -8,7 +8,7 @@ import { checkAccess, normalizeUrl } from './homeassistant.js';
 import { HomeAssistantSensors } from './sensors.js';
 import { findSpeakers, playProblem, testSpeaker, withNewHomePods, withSpeaker } from './speakers.js';
 import { Store } from './store.js';
-import { deviceId, isOnlyOwner, Pairing, renameDevice, roleOf, savePin, setHomeName, setRole, toRole } from './devices.js';
+import { deviceId, Pairing, renameDevice, roleOf, savePin, setHomeName, setRole, toRole, withoutDevice } from './devices.js';
 import { lanAddress } from './net.js';
 import { qrSvg } from './qr.js';
 import { ArmMode, Config, Device, HistoryEntry, Snapshot } from './types.js';
@@ -48,7 +48,7 @@ const LOCKOUT_MS = 60_000;
  *   POST /api/devices { name, role } -> { link, qr }, good for 10 minutes; PUT { id, name?, role? }; DELETE { id }
  *                                      role: owner, member or shared
  *   PUT  /api/me { name }           -> renames the device that asks; not for shared screens
- *   DELETE /api/me                  -> unpairs the device that asks
+ *   DELETE /api/me                  -> unpairs the device that asks; if it was the only owner, the next one takes over
  *   POST /api/pins { name, pin, until? }      -> a PIN for shared screens; it stops working at `until` (ms)
  *   PUT  /api/pins { current, name?, pin?, until? }; until: null means forever; DELETE { name }
  *   GET  /api/homekit               -> { paired, code?, qr? }
@@ -112,9 +112,6 @@ export function startApi(
         return reply(res, 200, stateBody(core.snapshot(), deviceFor(device.token)!));
       }
       if (req.method === 'DELETE' && url.pathname === '/api/me') {
-        if (isOnlyOwner(getConfig(), device)) {
-          return reply(res, 409, { error: 'This is the only owner. Make another device an owner first.' });
-        }
         removeDevice(device);
         return reply(res, 204, null);
       }
@@ -311,9 +308,12 @@ export function startApi(
   const disconnect = (d: Device) => wss.clients.forEach((c) => sockets.get(c) === d.token && c.close());
 
   const removeDevice = (gone: Device) => {
-    const config = getConfig();
-    setConfig({ ...config, devices: config.devices.filter((d) => d.token !== gone.token) });
+    const before = getConfig().devices;
+    const config = withoutDevice(getConfig(), gone);
+    setConfig(config);
     disconnect(gone);
+    // A new owner reconnects and gets its new role.
+    config.devices.filter((d) => d.owner && !before.some((b) => b.token === d.token && b.owner)).forEach(disconnect);
   };
 
   const broadcast = (msg: unknown) => {

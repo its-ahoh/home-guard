@@ -393,8 +393,15 @@ async function saveHome(next) {
   render();
 }
 
+/** Who takes over when this device, the only owner, is unpaired. Mirrors withoutDevice in the core. */
+function nextOwner() {
+  const others = (app.settings?.devices ?? []).filter((d) => d.id !== app.device?.id);
+  return isOwner() && !others.some((d) => d.role === 'owner') ? others.find((d) => d.role === 'member') : undefined;
+}
+
 async function unpair() {
-  if (!confirm('Unpair this device? To use it again, an owner has to add it.')) return;
+  const next = nextOwner();
+  if (!confirm(`Unpair this device? ${next ? `${next.name} becomes the owner. ` : ''}To use it again, an owner has to add it.`)) return;
   try {
     await api('/api/me', { method: 'DELETE' });
     forgetDevice();
@@ -721,7 +728,8 @@ function thisDevicePage(back) {
     <div class="row"><span class="title">This device</span><span class="value">${esc(app.device?.name)} · ${roleLabel(app.device?.role)}</span></div></div>
     ${isShared() || back ? '' : renameForm(app.device)}
     ${back ? '' : '<span class="hint">Only an owner can change settings.</span>'}
-    ${isShared() ? '' : '<div class="card"><button class="row" style="width:100%;border:none;background:none;color:#B91C1C;font-size:16px" data-forget>Unpair this device</button></div>'}`;
+    ${isShared() ? '' : '<div class="card"><button class="row" style="width:100%;border:none;background:none;color:#B91C1C;font-size:16px" data-forget>Unpair this device</button></div>'}
+    ${nextOwner() ? `<span class="hint">If you unpair it, ${esc(nextOwner().name)} becomes the owner.</span>` : ''}`;
 }
 
 function settingsPage(r) {

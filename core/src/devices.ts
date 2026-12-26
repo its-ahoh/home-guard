@@ -36,16 +36,27 @@ export function newDevice(config: Config, name: string, role: Role): Device {
   return device;
 }
 
-/** Before there were owners, every personal device could change everything. The first one paired becomes the owner. */
+/**
+ * Makes sure somebody is in charge: without an owner, the personal device that was paired first becomes one.
+ * Never a shared screen, as anyone in the house can touch it. Returns undefined if nothing has to change.
+ */
 export function withOwner(config: Config): Config | undefined {
   const first = config.devices.find((d) => d.kind !== 'shared');
   if (!first || config.devices.some((d) => d.owner)) return undefined;
   return { ...config, devices: config.devices.map((d) => (d === first ? { ...d, owner: true } : d)) };
 }
 
-/** True if nobody could change settings any more without this device. */
-export function isOnlyOwner(config: Config, device: Device): boolean {
+function isOnlyOwner(config: Config, device: Device): boolean {
   return roleOf(device) === 'owner' && config.devices.filter((d) => roleOf(d) === 'owner').length === 1;
+}
+
+/** Removes a device. If it was the only owner, the next personal device takes over. */
+export function withoutDevice(config: Config, device: Device): Config {
+  const rest = { ...config, devices: config.devices.filter((d) => d.token !== device.token) };
+  if (device.kind !== 'shared' && !rest.devices.some((d) => d.kind !== 'shared')) {
+    throw new Error('Nobody else could be the owner. Add another phone first.');
+  }
+  return withOwner(rest) ?? rest;
 }
 
 /** Changes what a device that is already paired may do. */
