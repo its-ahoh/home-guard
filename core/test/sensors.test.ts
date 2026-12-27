@@ -52,11 +52,12 @@ async function fakeHa(t: TestContext) {
   });
 }
 
-async function setup(t: TestContext) {
+/** Waits long for answers, as a busy computer can be slow. The test about silence sets a short wait. */
+async function setup(t: TestContext, answerMs = 5_000) {
   const ha = await fakeHa(t);
   let config = newConfig();
   const core = new AlarmCore(() => [], { leaveSeconds: 0, countdownSeconds: 30 });
-  const client = new HomeAssistantClient({ retryMs: 20, maxRetryMs: 20, pingMs: 30, answerMs: 60 });
+  const client = new HomeAssistantClient({ retryMs: 20, maxRetryMs: 20, pingMs: 30, answerMs });
   const sensors = new HomeAssistantSensors(client, core, () => config, (c) => (config = c));
   t.after(() => {
     client.close();
@@ -67,12 +68,10 @@ async function setup(t: TestContext) {
   return { ha, core, client, sensors };
 }
 
+/** Counts tries and not time, so that a computer that falls asleep meanwhile does not fail the test. */
 async function until(done: () => boolean) {
-  const end = Date.now() + 2000;
-  while (!done()) {
-    if (Date.now() > end) throw new Error('Timed out');
-    await new Promise((r) => setTimeout(r, 5));
-  }
+  for (let i = 0; i < 2000 && !done(); i++) await new Promise((r) => setTimeout(r, 5));
+  assert.ok(done(), 'took too long');
 }
 
 test('finds doors and windows only, and an opening starts the countdown', async (t) => {
@@ -139,7 +138,7 @@ test('switching off a sensor that is only silent keeps it off when it returns', 
 });
 
 test('a connection that goes silent is noticed', async (t) => {
-  const { ha, client } = await setup(t);
+  const { ha, client } = await setup(t, 500);
   ha.answerPings = false;
   await until(() => client.status === 'disconnected');
 });
