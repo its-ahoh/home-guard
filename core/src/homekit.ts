@@ -4,7 +4,7 @@ import { qrSvg } from './qr.js';
 import { ArmMode, Config, Snapshot } from './types.js';
 
 /** Part of the notification on the phone, so it says what is going on. */
-const COUNTDOWN_NAME = 'Security Alert';
+const COUNTDOWN_NAME = 'Security Countdown';
 
 const MODE_TO_HAP: Record<ArmMode, number> = {
   home: Characteristic.SecuritySystemTargetState.STAY_ARM,
