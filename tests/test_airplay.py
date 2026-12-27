@@ -1,4 +1,5 @@
 import asyncio
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -144,3 +145,15 @@ def test_every_sound_is_there():
 
     names = {f"countdown-{s}" for s in COUNTDOWN_SOUNDS} | {f"alarm-{s}" for s in ALARM_SOUNDS}
     assert {f.stem for f in airplay.SOUNDS_DIR.glob("*.wav")} == names
+
+
+async def test_the_volume_comes_back_when_the_speaker_has_a_new_address(monkeypatch):
+    """The siren lost the connection just before somebody disarmed."""
+    monkeypatch.setattr(airplay.pyatv, "connect", AsyncMock(side_effect=[OSError("gone"), OSError("stop here")]))
+    monkeypatch.setattr(airplay.MemoryStorage, "get_settings", AsyncMock())
+    scan = AsyncMock(return_value=[Mock()])
+    speaker = airplay.Speaker("left", scan)
+    speaker.changed = True
+    with pytest.raises(TimeoutError):
+        await asyncio.wait_for(speaker.restore(-20), 0.8)
+    assert scan.await_count == 2

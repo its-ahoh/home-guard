@@ -183,3 +183,11 @@ async def test_the_test_button_says_when_there_is_no_speaker(hass, entry):
         await hass.services.async_call(
             "button", "press", {"entity_id": "button.home_guard_test_speakers"}, blocking=True
         )
+
+
+async def test_a_search_asks_the_network_when_home_assistant_knows_nothing_yet(hass, entry, scan):
+    pod = object()
+    scan.reset_mock()
+    scan.side_effect = [[], [pod]]
+    assert await entry.runtime_data._scan(identifier="pod") == [pod]
+    assert [("aiozc" in c.kwargs, c.kwargs["identifier"]) for c in scan.call_args_list] == [(True, "pod"), (False, "pod")]

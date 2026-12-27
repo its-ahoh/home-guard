@@ -37,10 +37,32 @@ pairing your phone.
 **Status:** early version. Tested with Home Assistant and a simulated sensor; not yet with real sensors, the
 Home app or a HomePod. Don't rely on it as your only alarm.
 
+## Home Assistant integration (new, in progress)
+
+Home Guard is becoming a Home Assistant integration, so that it needs no Docker container of its own. This first version
+has the sensors, arming, countdowns and the HomePod siren. PINs, roles, phone alerts and Home Guard's own screens are
+still only in the core.
+
+1. Copy `custom_components/home_guard` into the `custom_components` folder next to Home Assistant's
+   `configuration.yaml`, and restart Home Assistant. It needs version 2026.10 or newer.
+2. Settings > Devices & services > Add integration > Home Guard.
+3. Press **Test speakers** on its device page. The gear there has the times, sounds, speakers and doors to ignore.
+
+Everybody with an account in this Home Assistant can disarm, without a PIN. When both this and the core run, arm only
+one of them.
+
+To run its tests, with Python 3.14.2 or newer:
+
+```bash
+pip install pytest-homeassistant-custom-component pyatv==0.18.0 "srptools<2"
+pytest
+```
+
 ## Folders
 
 | Folder | What it is |
 | --- | --- |
 | `core/` | The alarm, its local API and the HomeKit accessory (TypeScript, Node.js) |
 | `core/web/` | The web app, served by the core (plain HTML and JavaScript, no build step) |
+| `custom_components/home_guard/` | The Home Assistant integration (Python) |
 | `app/` | An Expo (React Native) app. Paused, and behind the core; use the web app |

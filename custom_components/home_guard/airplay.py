@@ -94,33 +94,34 @@ class Speaker:
     def __init__(self, id: str, scan: Scan) -> None:
         self.id = id
         self._scan = scan
-        self._config: BaseConfig | None = None
+        self.config: BaseConfig | None = None  # its address and services, from the last search
         self._storage = MemoryStorage()
         self.before: float | None = None  # its own volume, in decibels
         self.changed = False
 
     async def find(self) -> None:
-        if self._config:
+        if self.config:
             return
         found = await self._scan(identifier=self.id, storage=self._storage)
         if not found:
             raise LookupError("Not found on the network")
-        (await self._storage.get_settings(found[0])).protocols.airplay.mrp_tunnel = MrpTunnel.Disable
-        self._config = found[0]
-
-    def forget_address(self) -> None:
-        """It may have a new one, so look for it again."""
-        self._config = None
+        self.config = found[0]
 
     async def _connect(self) -> Any:
-        assert self._config
-        return await pyatv.connect(self._config, asyncio.get_running_loop(), storage=self._storage)
+        await self.find()
+        assert self.config
+        (await self._storage.get_settings(self.config)).protocols.airplay.mrp_tunnel = MrpTunnel.Disable
+        try:
+            return await pyatv.connect(self.config, asyncio.get_running_loop(), storage=self._storage)
+        except Exception:
+            self.config = None  # it may have a new address, so the next try looks for it again
+            raise
 
     async def volume(self) -> float | None:
         """Its volume in decibels, or None when it doesn't tell."""
-        assert self._config
-        service = self._config.get_service(Protocol.RAOP) or self._config.get_service(Protocol.AirPlay)
-        connection = await http_connect(str(self._config.address), service.port)
+        assert self.config
+        service = self.config.get_service(Protocol.RAOP) or self.config.get_service(Protocol.AirPlay)
+        connection = await http_connect(str(self.config.address), service.port)
         try:
             info = await RtspSession(connection).info()
         finally:
@@ -131,6 +132,7 @@ class Speaker:
         device = await self._connect()
         try:
             self.changed = True
+            _LOGGER.debug("Speaker %s starts at %s%%", self.id, percent)
             await device.audio.set_volume(percent)
             await device.stream.stream_file(io.BytesIO(sound))
         finally:
@@ -153,7 +155,8 @@ class Speaker:
                         await raop.playback_manager.teardown()
                 finally:
                     await asyncio.gather(*device.close())
-            except Exception:  # noqa: BLE001 - whatever it is, the next try may work
+            except Exception as err:  # noqa: BLE001 - whatever it is, the next try may work
+                _LOGGER.debug("Speaker %s did not take its volume back: %s", self.id, reason(err))
                 await asyncio.sleep(0.5)
 
 
@@ -179,6 +182,17 @@ class Player:
         self._all_read = asyncio.Event()
         self._level: float | None = None  # decibels set by us
         self._first: float | None = None  # the first volume that was read
+
+    def found(self, configs: Iterable[BaseConfig]) -> None:
+        """Remembers where speakers are, so that a sound doesn't have to wait for a search."""
+        for config in configs:
+            if config.identifier:
+                self._speaker(config.identifier).config = config
+
+    def _speaker(self, id: str) -> Speaker:
+        if id not in self._speakers:
+            self._speakers[id] = self._make_speaker(id, self._scan)
+        return self._speakers[id]
 
     async def set(self, order: Order | None) -> None:
         """Repeats this sound from now on, instead of the one that plays now. None: silence."""
@@ -224,12 +238,10 @@ class Player:
             await asyncio.wait([self._restoring], timeout=SILENCE_SECONDS)
         await self._silence()
         if not any(s.changed for s in self._speakers.values()):
-            self._speakers = {}
             self._level = self._first = None
-        for id in order.speakers:
-            if id not in self._speakers:
-                self._speakers[id] = self._make_speaker(id, self._scan)
-        speakers = [self._speakers[id] for id in order.speakers]
+            for speaker in self._speakers.values():
+                speaker.before = None
+        speakers = [self._speaker(id) for id in order.speakers]
         self._unread = {s.id for s in speakers if not s.changed}
         self._all_read = asyncio.Event()
         file = SOUNDS_DIR / f"{order.sound}.wav"
@@ -238,7 +250,7 @@ class Player:
         return self._tasks
 
     async def _keep_playing(self, speaker: Speaker, volume: float, sound: bytes, once: bool) -> None:
-        turn = self._turn
+        turn, said = self._turn, ""
         while turn == self._turn:
             try:
                 await speaker.find()
@@ -253,8 +265,8 @@ class Player:
                     return
                 if once:
                     raise
-                _LOGGER.warning("Speaker %s: %s", speaker.id, reason(err))
-                speaker.forget_address()
+                if said != (said := reason(err)):  # once, not every second
+                    _LOGGER.warning("Speaker %s: %s", speaker.id, said)
                 await asyncio.sleep(RETRY_SECONDS)
 
     async def _read_volume(self, speaker: Speaker) -> None:

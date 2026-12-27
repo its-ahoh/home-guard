@@ -118,13 +118,17 @@ class Guard:
         await self.player.test(Order(self.speakers_on(), f"countdown-{self.settings[CONF_COUNTDOWN_SOUND]}", volume))
 
     async def search_speakers(self) -> None:
-        for speaker in speakers_from(await self._scan()):
+        found = await self._scan()
+        self.player.found(found)
+        for speaker in speakers_from(found):
             self.speakers[speaker.id] = speaker
         self._changed()
 
     async def _scan(self, **options: Any) -> list[BaseConfig]:
+        """Home Assistant knows the network already, except just after its start. Then this asks the network itself."""
         aiozc = await zeroconf.async_get_async_instance(self.hass)
-        return await pyatv.scan(self.hass.loop, aiozc=aiozc, **options)
+        found = await pyatv.scan(self.hass.loop, aiozc=aiozc, **options)
+        return found or await pyatv.scan(self.hass.loop, **options)
 
     @callback
     def _search_later(self, _now: Any = None) -> None:
