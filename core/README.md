@@ -141,10 +141,13 @@ Works with any AirPlay speaker. No Apple Music needed.
 1. In the Home app: Home Settings > Speakers & TV > Anyone On the Same Network, with Require Password off.
 2. Without Docker, install [pyatv](https://pyatv.dev): `pip3 install pyatv==0.18.0 srptools==1.0.1`. The Docker image includes it.
 HomePods are found and used by themselves. In Settings > Siren and speakers, switch off the ones you don't want, or
-switch on other AirPlay speakers. Test plays a soft chime, or says what is wrong.
+switch on other AirPlay speakers. Test plays the countdown chime a bit louder, or says what is wrong.
 
-A soft chime plays during the countdown as a reminder to disarm, and the siren during the alarm. Set how loud each one
-is under Volume on the same page. The siren starts out at full volume.
+A soft chime plays during the countdown as a reminder to disarm, and the siren during the alarm. Choose both sounds, and
+how loud they are, on the same page. The siren starts out at full volume. Afterwards the speakers go back to the volume
+they had before.
+
+`sounds/make.py` makes the sounds.
 
 ## How it behaves
 

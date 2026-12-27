@@ -6,7 +6,19 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { AlarmCore, clampSeconds } from './alarm.js';
 import { checkAccess, normalizeUrl } from './homeassistant.js';
 import { HomeAssistantSensors } from './sensors.js';
-import { findSpeakers, playProblem, testSpeaker, volumesOf, withNewHomePods, withSpeaker, withVolumes } from './speakers.js';
+import {
+  findSpeakers,
+  playProblem,
+  SOUNDS,
+  SOUNDS_DIR,
+  soundsOf,
+  testSpeaker,
+  volumesOf,
+  withNewHomePods,
+  withSounds,
+  withSpeaker,
+  withVolumes,
+} from './speakers.js';
 import { Store } from './store.js';
 import { deviceId, Pairing, renameDevice, roleOf, savePin, setHomeName, setRole, toRole, withNextOwner, withoutDevice } from './devices.js';
 import { lanAddress } from './net.js';
@@ -38,8 +50,8 @@ const LOCKOUT_MS = 60_000;
  *   GET  /api/state                 -> { snapshot, sensors, homeAssistant, serverTime }
  *   POST /api/arm   { mode }        -> times come from settings
  *   POST /api/disarm { pin? }       -> personal devices need no PIN; shared ones: 403 wrong PIN, 429 locked out
- *   GET  /api/settings              -> { defaults, homeName, speakers, volumes, devices, pins }
- *   PUT  /api/settings { leaveSeconds?, countdownSeconds?, homeName?, volumes?: { alarm?, countdown? } }
+ *   GET  /api/settings              -> { defaults, homeName, speakers, volumes, sounds, soundChoices, devices, pins }
+ *   PUT  /api/settings { leaveSeconds?, countdownSeconds?, homeName?, volumes?: { alarm?, countdown? }, sounds?: { alarm?, countdown? } }
  *   PUT  /api/home-assistant { url, token }   -> checked before it is saved
  *   PUT  /api/sensors { id, watch }           -> while disarmed
  *   GET  /api/speakers              -> [{ id, name, on, found }], searches the network
@@ -91,7 +103,7 @@ export function startApi(
   const server = createServer(async (req, res) => {
     try {
       const url = new URL(req.url ?? '/', 'http://localhost');
-      if (!url.pathname.startsWith('/api/')) return serveWeb(url.pathname, res);
+      if (!url.pathname.startsWith('/api/')) return serveWeb(url.pathname, res, req.headers.range);
       if (req.method === 'GET' && url.pathname === '/api/setup') return reply(res, 200, { firstDevice: pairing.open });
       if (req.method === 'POST' && url.pathname === '/api/pair') {
         const body = await readJson(req);
@@ -168,7 +180,7 @@ export function startApi(
       if (req.method === 'PUT' && url.pathname === '/api/settings') {
         const body = await readJson(req);
         const config = getConfig();
-        const named = structuredClone(body.volumes ? withVolumes(config, body.volumes as object) : config);
+        const named = structuredClone(withSounds(body.volumes ? withVolumes(config, body.volumes) : config, body.sounds ?? {}));
         if (body.homeName !== undefined) setHomeName(named, String(body.homeName));
         const pick = (v: unknown, old: number) => (v === undefined || v === null ? old : clampSeconds(Number(v)));
         setConfig({
@@ -226,7 +238,7 @@ export function startApi(
           if (!speaker) return reply(res, 404, { error: 'Switch the speaker on first' });
           if (['countdown', 'triggered'].includes(core.snapshot().state)) return reply(res, 409, { error: 'Disarm first' });
           try {
-            await testSpeaker(speaker, volumesOf(getConfig()).countdown);
+            await testSpeaker(speaker, getConfig());
           } catch (err) {
             return reply(res, 502, { error: (err as Error).message });
           }
@@ -340,6 +352,8 @@ function settingsBody(config: Config) {
     homeName: config.homeName ?? '',
     speakers: (config.speakers ?? []).map((s) => s.name),
     volumes: volumesOf(config),
+    sounds: soundsOf(config),
+    soundChoices: SOUNDS,
     devices: config.devices.map((d) => ({ id: deviceId(d), name: d.name, role: roleOf(d) })),
     pins: config.users.map((u) => ({ name: u.name, until: u.until ?? null })),
   };
@@ -353,15 +367,25 @@ const TYPES: Record<string, string> = {
   '.json': 'application/manifest+json',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
+  '.wav': 'audio/wav',
 };
 
-async function serveWeb(pathname: string, res: ServerResponse): Promise<void> {
+async function serveWeb(pathname: string, res: ServerResponse, range?: string): Promise<void> {
   const rel = normalize(decodeURIComponent(pathname)).replace(/^([/\\])+/, '');
   if (rel.startsWith('..')) return reply(res, 404, { error: 'Not found' });
-  const file = join(WEB_DIR, rel === '' ? 'index.html' : rel);
+  const file = rel.startsWith('sounds/') ? join(SOUNDS_DIR, rel.slice(7)) : join(WEB_DIR, rel === '' ? 'index.html' : rel);
   try {
     const data = await readFile(file);
-    res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-cache' });
+    const headers = { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-cache' };
+    // Safari only plays a sound that it can ask for in parts
+    const [, from, to] = range?.match(/^bytes=(\d+)-(\d*)$/) ?? [];
+    if (from !== undefined && Number(from) < data.length) {
+      const part = data.subarray(Number(from), to ? Number(to) + 1 : undefined);
+      const last = Number(from) + part.length - 1;
+      res.writeHead(206, { ...headers, 'content-range': `bytes ${from}-${last}/${data.length}`, 'content-length': part.length });
+      return void res.end(part);
+    }
+    res.writeHead(200, { ...headers, 'accept-ranges': 'bytes' });
     res.end(data);
   } catch {
     reply(res, 404, { error: 'Not found' });

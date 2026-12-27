@@ -262,6 +262,21 @@ async function saveVolume(sound, value) {
   render();
 }
 
+const preview = new Audio();
+
+/** Plays a sound once on this phone, and uses it from now on. */
+async function chooseSound(sound, id) {
+  preview.src = `sounds/${sound}-${id}.wav`;
+  preview.play().catch(() => {}); // stopped by the next tap
+  if (app.settings.sounds[sound] === id) return;
+  try {
+    app.settings = await api('/api/settings', { method: 'PUT', body: JSON.stringify({ sounds: { [sound]: id } }) });
+  } catch (err) {
+    alertLater(err.message);
+  }
+  render();
+}
+
 async function connectHomeAssistant() {
   const form = app.haForm;
   form.busy = true;
@@ -751,6 +766,20 @@ function volumeRow(sound, title, value) {
     <input type="range" min="5" max="100" step="5" value="${value}" data-volume="${sound}" aria-label="${title} volume"></span></label>`;
 }
 
+const SOUND_TITLES = { countdown: 'Countdown chime', alarm: 'Siren' };
+
+function soundRow(sound, st) {
+  const { name } = st.soundChoices[sound].find((s) => s.id === st.sounds[sound]);
+  return `<a class="row" href="#/settings/sounds/${sound}"><span class="grow"><span class="title">${SOUND_TITLES[sound]}</span></span><span class="value">${esc(name)}</span>${chevron}</a>`;
+}
+
+function soundPage(sound, st) {
+  const rows = st.soundChoices[sound].map((s) => `<label class="row"><span class="title">${esc(s.name)}</span>
+    <input type="radio" class="pick" name="sound" data-sound="${sound}" value="${esc(s.id)}" ${s.id === st.sounds[sound] ? 'checked' : ''}></label>`);
+  return `<a href="#/settings/speakers" class="back">${icon('M15 6l-6 6 6 6', 20, '#1D4ED8', 2)}Siren and speakers</a><h1>${SOUND_TITLES[sound]}</h1>
+    <div class="card">${rows.join('')}</div><span class="hint">Tap one to choose it and hear it on this phone.</span>`;
+}
+
 function homeNameInput() {
   const name = app.draft.homeName ?? app.homeName;
   return `<input type="text" data-draft="homeName" value="${esc(name)}" placeholder="Home name, such as Maple Street" aria-label="Home name" maxlength="40" autocomplete="off">`;
@@ -811,11 +840,13 @@ function settingsPage(r) {
     return `${back}<h1>Home Info</h1><form class="field" data-name-form><div class="section-label">Name</div>${homeNameInput()}
       ${app.draft.error ? `<div class="error">${esc(app.draft.error)}</div>` : ''}<button class="primary">Save</button></form>`;
   }
+  if (r === '/settings/sounds/countdown' || r === '/settings/sounds/alarm') return soundPage(r.split('/').pop(), st);
   if (r === '/settings/speakers') {
     const note = (text) => `<div class="row"><span class="sub">${esc(text)}</span></div>`;
     const page = (rows) => `${back}<h1>Siren and speakers</h1><div class="card">${rows}</div>
-      <div class="section-label">Volume</div><div class="card">${volumeRow('countdown', 'Countdown chime', st.volumes.countdown)}${volumeRow('alarm', 'Siren', st.volumes.alarm)}</div>
-      <span class="hint">For all speakers. Test plays the countdown chime.</span>`;
+      <div class="section-label">Sound</div><div class="card">${soundRow('countdown', st)}${soundRow('alarm', st)}</div>
+      <div class="section-label">Volume</div><div class="card">${volumeRow('countdown', SOUND_TITLES.countdown, st.volumes.countdown)}${volumeRow('alarm', SOUND_TITLES.alarm, st.volumes.alarm)}</div>
+      <span class="hint">For all speakers. Test plays the countdown chime a bit louder. Afterwards, speakers go back to their own volume.</span>`;
     if (!app.speakers) loadSpeakers();
     const { list, error } = app.speakers;
     if (error) return page(note(error));
@@ -959,6 +990,7 @@ function setupScreen() {
 // ---------- events ----------
 $app.addEventListener('click', (e) => {
   if ('closeHandover' in e.target.dataset) return closeHandover(); // a tap beside the sheet
+  if (e.target.dataset.sound) return chooseSound(e.target.dataset.sound, e.target.value);
   const t = e.target.closest('button, a');
   if (!t) return;
   if (t.dataset.arm) arm(t.dataset.arm);
@@ -1034,6 +1066,7 @@ window.addEventListener('hashchange', () => {
   if (r === '/history') app.history = null;
   if (r.startsWith('/settings')) app.settings = null;
   if (r === '/settings/speakers') app.speakers = null;
+  preview.pause();
   app.homeKit = null;
   app.newDevice = null;
   app.handover = null;

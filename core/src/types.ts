@@ -82,6 +82,9 @@ export type Speaker = {
 
 export type Volumes = { alarm: number; countdown: number };
 
+/** Ids from SOUNDS. */
+export type Sounds = { alarm: string; countdown: string };
+
 export type Config = {
   /** Shown in the Home app. */
   name: string;
@@ -94,6 +97,8 @@ export type Config = {
   speakers?: Speaker[];
   /** Percent, the same on every speaker. Unset: DEFAULT_VOLUMES. */
   volumes?: Volumes;
+  /** Unset: the first of each in SOUNDS. */
+  sounds?: Sounds;
   /** Ids of HomePods switched off in Settings. Any other HomePod that is found is used by itself. */
   speakersOff?: string[];
   users: User[];
