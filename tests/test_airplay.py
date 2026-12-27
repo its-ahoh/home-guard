@@ -1,0 +1,146 @@
+import asyncio
+
+import pytest
+
+from custom_components.home_guard import airplay
+from custom_components.home_guard.airplay import Order, Player, SpeakerError, decibels
+
+CHIME = Order(("left", "right"), "countdown-bells", 25)
+SIREN = Order(("left", "right"), "alarm-mixed", 100)
+
+
+class Room:
+    """Fake speakers. "left" and "right" share their volume, like HomePods in a stereo pair."""
+
+    def __init__(self):
+        self.level = -20.0
+        self.playing = {}
+        self.most = 0
+        self.broken = {}
+        self.restore_seconds = 0
+
+    def speaker(self, id, scan):
+        room = self
+
+        class Fake(airplay.Speaker):
+            async def find(self):
+                if err := room.broken.get(id):
+                    raise err
+
+            async def volume(self):
+                return room.level
+
+            async def play(self, percent, sound):
+                self.changed = True
+                room.level = decibels(percent)
+                room.playing[id] = percent
+                try:
+                    await asyncio.sleep(0.01 if len(sound) < 1_000_000 else 60)
+                finally:
+                    del room.playing[id]
+
+            async def restore(self, volume):
+                await asyncio.sleep(room.restore_seconds)
+                room.level = volume
+                self.changed = False
+
+        return Fake(id, scan)
+
+
+@pytest.fixture
+def room(monkeypatch):
+    monkeypatch.setattr(airplay, "RETRY_SECONDS", 0.01)
+    return Room()
+
+
+async def until(check):
+    async with asyncio.timeout(5):
+        while not check():
+            await asyncio.sleep(0.005)
+
+
+async def test_chime_then_siren_then_own_volume(room):
+    player = Player(None, room.speaker)
+    await player.set(CHIME)
+    await until(lambda: room.playing == {"left": 25, "right": 25})
+    await player.set(SIREN)
+    await until(lambda: room.playing == {"left": 100, "right": 100})
+    await player.close()
+    assert (room.playing, room.level) == ({}, -20.0)
+
+
+async def test_a_siren_during_the_restore_is_not_turned_down(room):
+    player = Player(None, room.speaker)
+    room.restore_seconds = 0.2
+    await player.set(CHIME)
+    await until(lambda: len(room.playing) == 2)
+    await player.set(None)
+    await player.set(SIREN)
+    await asyncio.sleep(0.3)
+    assert room.level == decibels(100)
+    await player.close()
+    assert room.level == -20.0
+
+
+async def test_the_last_order_wins(room):
+    player = Player(None, room.speaker)
+    await asyncio.gather(player.set(CHIME), player.set(SIREN), player.set(None))
+    await player.close()
+    assert (room.playing, room.level) == ({}, -20.0)
+
+
+async def test_one_broken_speaker_does_not_stop_the_other(room):
+    player = Player(None, room.speaker)
+    room.broken["left"] = LookupError("gone")
+    await player.set(SIREN)
+    await until(lambda: room.playing == {"right": 100})
+    room.broken.clear()
+    await until(lambda: len(room.playing) == 2)
+    await player.close()
+    assert room.level == -20.0
+
+
+async def test_test_plays_once(room):
+    player = Player(None, room.speaker)
+    await player.test(CHIME)
+    await player.close()
+    assert room.level == -20.0
+
+
+@pytest.mark.parametrize(
+    ("err", "said"),
+    [(LookupError(), "Not found"), (OSError("status 403"), "Refused"), (OSError("no route"), "did not play")],
+)
+async def test_test_says_what_is_wrong(room, err, said):
+    player = Player(None, room.speaker)
+    room.broken["right"] = err
+    with pytest.raises(SpeakerError, match=said):
+        await player.test(CHIME)
+    await player.close()
+
+
+async def test_the_alarm_ends_a_test(room):
+    player = Player(None, room.speaker)
+    room.broken["left"] = None
+    real = airplay.looped
+    try:
+        airplay.looped = lambda file, seconds: real(file, 40)  # a test that lasts
+        test = asyncio.create_task(player.test(CHIME))
+        await until(lambda: len(room.playing) == 2)
+        await player.set(SIREN)
+        with pytest.raises(SpeakerError, match="alarm is on"):
+            await test
+        await until(lambda: room.playing == {"left": 100, "right": 100})
+        with pytest.raises(SpeakerError, match="Disarm first"):
+            await player.test(CHIME)
+    finally:
+        airplay.looped = real
+    await player.close()
+    assert room.level == -20.0
+
+
+def test_every_sound_is_there():
+    from custom_components.home_guard.const import ALARM_SOUNDS, COUNTDOWN_SOUNDS
+
+    names = {f"countdown-{s}" for s in COUNTDOWN_SOUNDS} | {f"alarm-{s}" for s in ALARM_SOUNDS}
+    assert {f.stem for f in airplay.SOUNDS_DIR.glob("*.wav")} == names

@@ -1,0 +1,315 @@
+"""Plays sounds on HomePods and AirPlay speakers with pyatv, then puts back the volume they had before.
+
+pyatv's own remote control can't do this: it sets the volume over a second channel and waits for an answer that
+HomePods don't always send. Without that channel, the volume goes along with the sound.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Awaitable, Callable, Iterable
+from dataclasses import dataclass
+import io
+import logging
+from pathlib import Path
+from typing import Any
+import wave
+
+import pyatv
+from pyatv.const import OperatingSystem, Protocol
+from pyatv.interface import BaseConfig
+from pyatv.protocols.raop import extract_credentials
+from pyatv.settings import MrpTunnel
+from pyatv.storage.memory_storage import MemoryStorage
+from pyatv.support.http import http_connect
+from pyatv.support.rtsp import RtspSession
+
+_LOGGER = logging.getLogger(__name__)
+
+SOUNDS_DIR = Path(__file__).parent / "sounds"
+
+LOOP_SECONDS = 40
+RETRY_SECONDS = 1
+# How long the first speaker that is ready waits for the others to read their volume
+READ_SECONDS = 1.5
+SILENCE_SECONDS = 2
+RESTORE_SECONDS = 8
+TEST_SECONDS = 30
+# For a speaker that doesn't tell its volume
+NORMAL_PERCENT = 35
+
+# Finds speakers: all of them, or the one with this id
+type Scan = Callable[..., Awaitable[list[BaseConfig]]]
+
+
+@dataclass(frozen=True)
+class Order:
+    """What to play, and where."""
+
+    speakers: tuple[str, ...]
+    sound: str
+    volume: int
+
+
+@dataclass(frozen=True)
+class FoundSpeaker:
+    id: str
+    name: str
+    homepod: bool
+
+
+class SpeakerError(Exception):
+    """A test that failed, with a message for the person."""
+
+
+def speakers_from(found: Iterable[BaseConfig]) -> list[FoundSpeaker]:
+    """Leaves out Macs, and TVs that can't play a sound file (no RAOP)."""
+    speakers = [
+        FoundSpeaker(c.identifier, c.name, c.device_info.model_str.startswith("HomePod"))
+        for c in found
+        if c.identifier and c.get_service(Protocol.RAOP) and c.device_info.operating_system != OperatingSystem.MacOS
+    ]
+    return sorted(speakers, key=lambda s: s.name)
+
+
+def decibels(percent: float) -> float:
+    """AirPlay's volume scale: -30 is the lowest, 0 the loudest."""
+    return percent * 0.3 - 30
+
+
+def looped(file: Path, seconds: float) -> bytes:
+    """The sound repeated until it is at least this long, as a WAV file."""
+    with wave.open(str(file)) as sound:
+        params, frames = sound.getparams(), sound.readframes(sound.getnframes())
+    out = io.BytesIO()
+    with wave.open(out, "wb") as longer:
+        longer.setparams(params)
+        longer.writeframes(frames * max(1, -int(-seconds * params.framerate // params.nframes)))
+    return out.getvalue()
+
+
+class Speaker:
+    """One HomePod or AirPlay speaker."""
+
+    def __init__(self, id: str, scan: Scan) -> None:
+        self.id = id
+        self._scan = scan
+        self._config: BaseConfig | None = None
+        self._storage = MemoryStorage()
+        self.before: float | None = None  # its own volume, in decibels
+        self.changed = False
+
+    async def find(self) -> None:
+        if self._config:
+            return
+        found = await self._scan(identifier=self.id, storage=self._storage)
+        if not found:
+            raise LookupError("Not found on the network")
+        (await self._storage.get_settings(found[0])).protocols.airplay.mrp_tunnel = MrpTunnel.Disable
+        self._config = found[0]
+
+    def forget_address(self) -> None:
+        """It may have a new one, so look for it again."""
+        self._config = None
+
+    async def _connect(self) -> Any:
+        assert self._config
+        return await pyatv.connect(self._config, asyncio.get_running_loop(), storage=self._storage)
+
+    async def volume(self) -> float | None:
+        """Its volume in decibels, or None when it doesn't tell."""
+        assert self._config
+        service = self._config.get_service(Protocol.RAOP) or self._config.get_service(Protocol.AirPlay)
+        connection = await http_connect(str(self._config.address), service.port)
+        try:
+            info = await RtspSession(connection).info()
+        finally:
+            connection.close()
+        return info.get("initialVolume")
+
+    async def play(self, percent: float, sound: bytes) -> None:
+        device = await self._connect()
+        try:
+            self.changed = True
+            await device.audio.set_volume(percent)
+            await device.stream.stream_file(io.BytesIO(sound))
+        finally:
+            await asyncio.gather(*device.close())
+
+    async def restore(self, volume: float) -> None:
+        """Sets the volume without a sound. Right after a sound the speaker can refuse once or twice."""
+        while self.changed:
+            try:
+                device = await self._connect()
+                try:
+                    raop = device.stream.get(Protocol.RAOP)
+                    client, context = await raop.playback_manager.setup(raop.core.service)
+                    context.credentials = extract_credentials(raop.core.service)
+                    try:
+                        await client.initialize(raop.core.service.properties)
+                        await client.set_volume(volume)
+                        self.changed = False
+                    finally:
+                        await raop.playback_manager.teardown()
+                finally:
+                    await asyncio.gather(*device.close())
+            except Exception:  # noqa: BLE001 - whatever it is, the next try may work
+                await asyncio.sleep(0.5)
+
+
+class Player:
+    """Plays one sound at a time, on several speakers.
+
+    There is only one Player. HomePods in a stereo pair share their volume, so a second one could take the volume of
+    the first one's siren for the speaker's own.
+    """
+
+    def __init__(self, scan: Scan, make_speaker: Callable[[str, Scan], Speaker] = Speaker) -> None:
+        self._scan = scan
+        self._make_speaker = make_speaker
+        self._speakers: dict[str, Speaker] = {}
+        self._wanted: Order | None = None
+        self._playing: Order | None = None
+        self._lock = asyncio.Lock()
+        self._test_lock = asyncio.Lock()
+        self._tasks: list[asyncio.Task[None]] = []
+        self._restoring: asyncio.Task[None] | None = None
+        self._turn = 0  # goes up when a sound ends: closing a stream can hide that its task was cancelled
+        self._unread: set[str] = set()
+        self._all_read = asyncio.Event()
+        self._level: float | None = None  # decibels set by us
+        self._first: float | None = None  # the first volume that was read
+
+    async def set(self, order: Order | None) -> None:
+        """Repeats this sound from now on, instead of the one that plays now. None: silence."""
+        self._wanted = order
+        async with self._lock:
+            if self._wanted == self._playing:  # another call was faster, or nothing changed
+                return
+            self._playing = self._wanted
+            if self._wanted and self._wanted.speakers:
+                await self._play(self._wanted, once=False)
+            else:
+                await self._silence()
+                self._restore()
+
+    async def test(self, order: Order) -> None:
+        """Plays a sound once on every speaker. Raises SpeakerError when one of them fails."""
+        async with self._test_lock:
+            async with self._lock:
+                if self._wanted:
+                    raise SpeakerError("Disarm first")
+                tasks = await self._play(order, once=True)
+            _, late = await asyncio.wait(tasks, timeout=TEST_SECONDS)
+            async with self._lock:
+                if self._wanted:
+                    raise SpeakerError("The alarm is on")
+                await self._silence()
+                self._restore()
+        if late:
+            raise SpeakerError(f"No answer in {TEST_SECONDS} seconds")
+        for task in tasks:
+            if not task.cancelled() and (err := task.exception()):
+                raise SpeakerError(problem(err)) from err
+
+    async def close(self) -> None:
+        """Stops the sound and waits until the speakers have their own volume back."""
+        await self.set(None)
+        if self._restoring:
+            await asyncio.wait([self._restoring])
+
+    async def _play(self, order: Order, once: bool) -> list[asyncio.Task[None]]:
+        if self._restoring and not self._restoring.done():
+            self._restoring.cancel()
+            await asyncio.wait([self._restoring], timeout=SILENCE_SECONDS)
+        await self._silence()
+        if not any(s.changed for s in self._speakers.values()):
+            self._speakers = {}
+            self._level = self._first = None
+        for id in order.speakers:
+            if id not in self._speakers:
+                self._speakers[id] = self._make_speaker(id, self._scan)
+        speakers = [self._speakers[id] for id in order.speakers]
+        self._unread = {s.id for s in speakers if not s.changed}
+        self._all_read = asyncio.Event()
+        file = SOUNDS_DIR / f"{order.sound}.wav"
+        sound = await asyncio.get_running_loop().run_in_executor(None, looped, file, 0 if once else LOOP_SECONDS)
+        self._tasks = [asyncio.create_task(self._keep_playing(s, order.volume, sound, once)) for s in speakers]
+        return self._tasks
+
+    async def _keep_playing(self, speaker: Speaker, volume: float, sound: bytes, once: bool) -> None:
+        turn = self._turn
+        while turn == self._turn:
+            try:
+                await speaker.find()
+                if not speaker.changed:
+                    await self._read_volume(speaker)
+                self._level = decibels(volume)
+                await speaker.play(volume, sound)
+                if once:
+                    return
+            except Exception as err:
+                if turn != self._turn:
+                    return
+                if once:
+                    raise
+                _LOGGER.warning("Speaker %s: %s", speaker.id, reason(err))
+                speaker.forget_address()
+                await asyncio.sleep(RETRY_SECONDS)
+
+    async def _read_volume(self, speaker: Speaker) -> None:
+        """Remembers the speaker's own volume. A speaker that can't tell it still has to play the siren."""
+        try:
+            volume = await asyncio.wait_for(speaker.volume(), READ_SECONDS)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Speaker %s does not tell its volume: %s", speaker.id, reason(err))
+            volume = None
+        if volume is not None and self._level is not None and abs(volume - self._level) < 0.1:
+            volume = self._first  # a late one of a stereo pair: this is the sound's volume, not its own
+        if volume is not None:
+            speaker.before = volume
+            if self._first is None:
+                self._first = volume
+        self._unread.discard(speaker.id)
+        if not self._unread:
+            self._all_read.set()
+        try:
+            await asyncio.wait_for(self._all_read.wait(), READ_SECONDS)
+        except TimeoutError:
+            pass
+
+    async def _silence(self) -> None:
+        self._turn += 1
+        for task in self._tasks:
+            task.cancel()
+        if self._tasks:
+            await asyncio.wait(self._tasks, timeout=SILENCE_SECONDS)
+        self._tasks = []
+
+    def _restore(self) -> None:
+        self._restoring = asyncio.create_task(self._restore_all())
+
+    async def _restore_all(self) -> None:
+        # One that didn't tell its volume may be half of a stereo pair, so it gets the volume of another speaker
+        other = decibels(NORMAL_PERCENT) if self._first is None else self._first
+        changed = [s for s in self._speakers.values() if s.changed]
+        restoring = (s.restore(other if s.before is None else s.before) for s in changed)
+        try:
+            await asyncio.wait_for(asyncio.gather(*restoring), RESTORE_SECONDS)
+        except TimeoutError:
+            _LOGGER.warning("Could not put the volume of the speakers back")
+
+
+def reason(err: BaseException) -> str:
+    err = err.__cause__ or err
+    return f"{type(err).__name__}: {err}"
+
+
+def problem(err: BaseException) -> str:
+    """Why a test failed, for the person."""
+    if isinstance(err, LookupError):
+        return "Not found on the network"
+    text = reason(err)
+    if any(word in text.lower() for word in ("authenticat", "credentials", "password", "forbidden", "401", "403", "470")):
+        return "Refused. In the Home app: Home Settings > Speakers & TV > Anyone On the Same Network"
+    return f"It did not play ({text[:120]})"
