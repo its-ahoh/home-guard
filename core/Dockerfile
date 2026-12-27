@@ -1,4 +1,5 @@
-FROM node:22-alpine3.22 AS build
+# Plain JavaScript, so one build fits every processor
+FROM --platform=$BUILDPLATFORM node:22-alpine3.22 AS build
 WORKDIR /app
 COPY package.json package-lock.json tsconfig.json ./
 RUN npm ci

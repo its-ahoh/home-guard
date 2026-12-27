@@ -2,16 +2,16 @@
 # network_mode host is required: HomeKit finds the core by mDNS (Bonjour) on the home network.
 services:
   home-guard-core:
-    build: .
-    # Without this, Synology's Build action reuses the old image and an update changes nothing
-    pull_policy: build
+    image: ghcr.io/its-ahoh/home-guard:latest
+    # Downloads the newest version each time the project is built or brought up
+    pull_policy: always
     container_name: home-guard-core
     network_mode: host
     restart: unless-stopped
     volumes:
       - ./data:/data
 
-  # Only with: docker compose --profile with-ha up -d --build
+  # Only with: docker compose --profile with-ha up -d
   homeassistant:
     image: ghcr.io/home-assistant/home-assistant:stable
     container_name: homeassistant

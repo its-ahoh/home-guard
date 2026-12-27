@@ -1,0 +1,7 @@
+# Never send settings, pairing tokens or local builds to an image
+data/
+homeassistant/
+node_modules/
+dist/
+test/
+*.md

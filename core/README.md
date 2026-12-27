@@ -19,46 +19,69 @@ stateDiagram-v2
 
 ## 1. Install and start
 
-Run these in the `core/` folder. The first start creates your settings. The `init` command replaces them with new
-ones, so use it only to start over.
+**Docker**, for Linux or a NAS. Make a folder with this `docker-compose.yml` in it:
 
-**Docker**, for Linux or a NAS:
-
-```bash
-docker compose up -d --build
+```yaml
+services:
+  home-guard-core:
+    image: ghcr.io/its-ahoh/home-guard:latest
+    pull_policy: always
+    container_name: home-guard-core
+    network_mode: host
+    restart: unless-stopped
+    volumes:
+      - ./data:/data
 ```
 
-No Home Assistant yet? `docker compose --profile with-ha up -d` starts it too, on port 8123.
-
-**Node.js 20 or newer**, for any machine:
+Then run this in the folder. The first start creates your own settings in `data`.
 
 ```bash
-npm install
-npm run dev
+docker compose up -d
 ```
+
+To update, run the same command again. It downloads the newest version and keeps `data`.
+
+No Home Assistant yet? Use [docker-compose.yml](docker-compose.yml) from this folder and run
+`docker compose --profile with-ha up -d`. It starts Home Assistant too, on port 8123.
 
 <details>
 <summary>Synology, without a command line</summary>
 
 Needs DSM 7.2 or newer with Container Manager.
 
-1. In File Station, copy the `core/` folder to `docker/home-guard`. Leave out `node_modules`, and create an empty
-   `data` folder in it: Container Manager doesn't create it.
-2. In Container Manager: Project > Create. Choose that folder and its `docker-compose.yml`, then finish the wizard.
+1. In File Station, make the folder `docker/home-guard`, and an empty folder `data` in it. Container Manager doesn't
+   create `data` by itself.
+2. In Container Manager: Project > Create. Choose the folder `docker/home-guard`, choose to create a
+   `docker-compose.yml`, and paste the text above. Finish the wizard.
 3. The code to pair your first phone is in the container's log.
+
+To update: Project > your project > Action > Stop, then Action > Build. Your settings and pairings are in `data`, so
+keep that folder.
+
+**Installed before by copying the `core/` folder?** Stop the project, open its YAML tab, and replace the lines
+`build: .` and `pull_policy: build` with the `image` and `pull_policy` lines above. Save, then Action > Build. Your
+settings stay.
 
 </details>
 
 <details>
-<summary>Update on a Synology</summary>
+<summary>From the source code</summary>
 
-Your settings and pairings are in `data`. Keep that folder.
+Run these in the `core/` folder. With Node.js 20 or newer, on any machine:
 
-1. In Container Manager: Project > your project > Action > Stop.
-2. In File Station, make a copy of `data`, then copy the new files and paste them into the project's folder with
-   Action > Paste - Overwrite. Don't do this in Finder on a Mac: it can replace the whole folder, `data` included.
-3. Back in the project: Action > Build. Its window should list steps such as `COPY web ./web`. If the page still shows
-   the old version afterwards, do Stop and Build once more.
+```bash
+npm install
+npm run dev
+```
+
+Or build the image yourself and start it:
+
+```bash
+docker build -t ghcr.io/its-ahoh/home-guard .
+docker compose up -d --pull never
+```
+
+A tag such as `v0.2.0` makes GitHub publish the image for Intel and ARM.
 
 </details>
 
