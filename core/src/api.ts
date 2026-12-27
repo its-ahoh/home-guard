@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { WebSocketServer, WebSocket } from 'ws';
 import { AlarmCore, clampSeconds } from './alarm.js';
 import { checkAccess, normalizeUrl } from './homeassistant.js';
+import { Phones } from './phones.js';
 import { HomeAssistantSensors } from './sensors.js';
 import {
   findSpeakers,
@@ -57,6 +58,8 @@ const LOCKOUT_MS = 60_000;
  *   GET  /api/speakers              -> [{ id, name, on, found }], searches the network
  *   PUT  /api/speakers { id, name, on }
  *   POST /api/speakers/test { id }  -> chime on a chosen speaker, 502 if it fails
+ *   GET  /api/phones                -> [{ id, name, on }], phones with the Home Assistant app; PUT { id, on }
+ *   POST /api/phones/test { id }    -> sends a test alert, 502 if it fails
  *   POST /api/devices { name, role } -> { link, qr }, good for 10 minutes; PUT { id, name?, role?, nextOwner? }; DELETE { id }
  *                                      role: owner, member or shared
  *   PUT  /api/me { name }           -> renames the device that asks; not for shared screens
@@ -78,6 +81,7 @@ const LOCKOUT_MS = 60_000;
 export function startApi(
   core: AlarmCore,
   sensors: HomeAssistantSensors,
+  phones: Phones,
   store: Store,
   getConfig: () => Config,
   setConfig: (c: Config) => void,
@@ -244,6 +248,23 @@ export function startApi(
           }
           return reply(res, 204, null);
         }
+      }
+
+      if (url.pathname === '/api/phones' && req.method === 'GET') {
+        if (sensors.status !== 'connected') return reply(res, 502, { error: "Can't reach Home Assistant" });
+        return reply(res, 200, await phones.list());
+      }
+      if (url.pathname === '/api/phones' && req.method === 'PUT') {
+        const body = await readJson(req);
+        return reply(res, 200, phones.setOn(String(body.id ?? ''), Boolean(body.on)));
+      }
+      if (url.pathname === '/api/phones/test' && req.method === 'POST') {
+        try {
+          await phones.test(String((await readJson(req)).id ?? ''));
+        } catch (err) {
+          return reply(res, 502, { error: (err as Error).message });
+        }
+        return reply(res, 204, null);
       }
 
       if (['/api/devices', '/api/pins', '/api/homekit'].includes(url.pathname)) {

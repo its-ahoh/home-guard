@@ -19,6 +19,9 @@ export type HaTimings = { answerMs: number; pingMs: number; retryMs: number; max
 
 const TIMINGS: HaTimings = { answerMs: 10_000, pingMs: 30_000, retryMs: 1_000, maxRetryMs: 30_000, authRetryMs: 300_000 };
 
+/** Home Assistant took too long. It may still have done what was asked. */
+export class NoAnswer extends Error {}
+
 /** "homeassistant.local:8123" or any page address inside Home Assistant -> "http://homeassistant.local:8123". */
 export function normalizeUrl(input: string): string {
   const text = input.trim();
@@ -49,6 +52,8 @@ export class HomeAssistantClient extends EventEmitter {
   private timers = new Set<NodeJS.Timeout>();
   private timings: HaTimings;
   private retry: number;
+  /** Sends a request over the current connection; unset while there is none. */
+  private ask?: (body: object, limit: number) => Promise<unknown>;
 
   constructor(timings: Partial<HaTimings> = {}) {
     super();
@@ -65,8 +70,14 @@ export class HomeAssistantClient extends EventEmitter {
     if (access) this.connect(access);
   }
 
+  /** Asks Home Assistant something, or has it do something. */
+  request(body: { type: string; [key: string]: unknown }, limit = this.timings.answerMs): Promise<any> {
+    return this.ask ? this.ask(body, limit) : Promise.reject(new Error("Can't reach Home Assistant"));
+  }
+
   /** Stops and does not reconnect. */
   close(): void {
+    this.ask = undefined;
     this.timers.forEach(clearTimeout);
     this.timers.clear();
     const ws = this.ws;
@@ -80,6 +91,7 @@ export class HomeAssistantClient extends EventEmitter {
     let nextId = 1;
     let statesId = 0;
     let pingId = 0;
+    const waiting = new Map<number, { resolve: (result: unknown) => void; reject: (err: Error) => void }>();
 
     const fail = (reason: string, status: HaStatus = 'disconnected') => {
       if (this.ws !== ws) return; // already replaced, closed or handled
@@ -90,6 +102,23 @@ export class HomeAssistantClient extends EventEmitter {
       this.after(wait, () => this.connect(access));
       this.setStatus(status); // last, so a listener can close() or configure()
     };
+
+    const lateIds = new Set<number>();
+    const ask = (body: object, limit: number) =>
+      new Promise<unknown>((resolve, reject) => {
+        const id = nextId++;
+        const timer = setTimeout(() => {
+          lateIds.add(id);
+          done(() => reject(new NoAnswer('Home Assistant did not answer')));
+        }, limit);
+        const done = (finish: () => void) => {
+          clearTimeout(timer);
+          waiting.delete(id);
+          finish();
+        };
+        waiting.set(id, { resolve: (result) => done(() => resolve(result)), reject: (err) => done(() => reject(err)) });
+        ws.send(JSON.stringify({ id, ...body }));
+      });
 
     // Covers everything up to the first list of states.
     let answer = this.after(this.timings.answerMs, () => fail('Home Assistant did not answer'));
@@ -102,7 +131,10 @@ export class HomeAssistantClient extends EventEmitter {
     };
 
     ws.on('error', (err) => fail(`Can't reach Home Assistant (${(err as NodeJS.ErrnoException).code ?? err.message})`));
-    ws.on('close', () => fail('Home Assistant closed the connection'));
+    ws.on('close', () => {
+      waiting.forEach(({ reject }) => reject(new Error('Lost the connection to Home Assistant')));
+      fail('Home Assistant closed the connection');
+    });
     ws.on('message', (data) => {
       if (this.ws !== ws) return;
       let msg: any;
@@ -120,6 +152,12 @@ export class HomeAssistantClient extends EventEmitter {
         ws.send(JSON.stringify({ id: nextId++, type: 'subscribe_events', event_type: 'state_changed' }));
         statesId = nextId++;
         ws.send(JSON.stringify({ id: statesId, type: 'get_states' }));
+      } else if (msg.type === 'result' && waiting.has(msg.id)) {
+        const { resolve, reject } = waiting.get(msg.id)!;
+        if (msg.success) resolve(msg.result);
+        else reject(new Error(msg.error?.message ?? 'Home Assistant refused it'));
+      } else if (msg.type === 'result' && lateIds.delete(msg.id)) {
+        // too late, nobody waits for it any more
       } else if (msg.type === 'result' && !msg.success) {
         fail(`Home Assistant refused a request: ${msg.error?.message ?? 'unknown error'}`);
       } else if (msg.type === 'result' && msg.id === statesId) {
@@ -128,6 +166,7 @@ export class HomeAssistantClient extends EventEmitter {
         this.lastError = '';
         this.emit('states', msg.result as HaState[]);
         schedulePing();
+        this.ask = ask;
         this.setStatus('connected'); // last, so a listener can close()
       } else if (msg.type === 'pong' && msg.id === pingId) {
         this.cancel(answer);

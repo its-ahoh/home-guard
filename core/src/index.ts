@@ -3,6 +3,7 @@ import { startApi } from './api.js';
 import { withOwner } from './devices.js';
 import { HaStatus, HomeAssistantClient } from './homeassistant.js';
 import { homeKitSetup, startHomeKit } from './homekit.js';
+import { Phones, startPhones } from './phones.js';
 import { startPush } from './push.js';
 import { HomeAssistantSensors } from './sensors.js';
 import { startSpeakers, watchForHomePods } from './speakers.js';
@@ -46,9 +47,12 @@ homeAssistant.on('status', (status: HaStatus) => {
 });
 const sensors = new HomeAssistantSensors(homeAssistant, core, getConfig, setConfig);
 
+const phones = new Phones(homeAssistant, getConfig, setConfig);
+
 const homeKit = startHomeKit(core, start, store.hapDir);
-startApi(core, sensors, store, getConfig, setConfig, () => homeKitSetup(homeKit, start));
+startApi(core, sensors, phones, store, getConfig, setConfig, () => homeKitSetup(homeKit, start));
 startPush(core, getConfig);
+startPhones(core, phones, getConfig);
 startSpeakers(core, getConfig);
 watchForHomePods(getConfig, setConfig);
 homeAssistant.configure(start.homeAssistant);

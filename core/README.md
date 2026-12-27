@@ -157,6 +157,14 @@ For alerts on your phone, turn on notifications in the Home app for both accesso
   the alarm is off.
 - **Home Guard** tells you when the alarm goes off.
 
+These can't say which door it was. For that, let Home Assistant send the alerts:
+
+1. Install the Home Assistant app on the phone, sign in at home and allow notifications.
+2. In the web app, open Settings > Phone alerts and press Test. Every phone with the app gets alerts unless you switch it off.
+
+You get an alert with the name of the door when the countdown starts and when the alarm goes off. The second one also
+sounds on a muted phone, if you allow critical alerts. The text goes through Home Assistant's push service and Apple or Google.
+
 ## 5. Siren on HomePods (optional)
 
 Works with any AirPlay speaker. No Apple Music needed.

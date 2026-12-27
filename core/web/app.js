@@ -30,6 +30,8 @@ const app = {
   historyFilter: 'all',
   settings: null,
   speakers: null, // { list, error }; null = not searched yet
+  phones: null, // { list, error }; null = not asked yet
+  phoneTests: {}, // id -> 'busy' | 'sent' | what went wrong
   speakerTests: {}, // id -> 'busy' | 'played' | what went wrong
   pin: '',
   pinError: '',
@@ -334,6 +336,40 @@ async function testSpeaker(id) {
     app.speakerTests[id] = 'played';
   } catch (err) {
     app.speakerTests[id] = err.message;
+  }
+  render();
+}
+
+async function loadPhones() {
+  app.phones = { list: null, error: '' };
+  app.phoneTests = {};
+  const mine = app.phones;
+  try {
+    mine.list = await api('/api/phones');
+  } catch (err) {
+    mine.error = err.message;
+  }
+  render();
+}
+
+async function setPhone(id, on) {
+  try {
+    app.phones.list = await api('/api/phones', { method: 'PUT', body: JSON.stringify({ id, on }) });
+    delete app.phoneTests[id];
+  } catch (err) {
+    alertLater(err.message);
+  }
+  render();
+}
+
+async function testPhone(id) {
+  app.phoneTests[id] = 'busy';
+  render();
+  try {
+    await api('/api/phones/test', { method: 'POST', body: JSON.stringify({ id }) });
+    app.phoneTests[id] = 'sent';
+  } catch (err) {
+    app.phoneTests[id] = err.message;
   }
   render();
 }
@@ -862,6 +898,26 @@ function settingsPage(r) {
       .join('');
     return page(rows || note('No speakers found'));
   }
+  if (r === '/settings/phones') {
+    const page = (rows, hint) => `${back}<h1>Phone alerts</h1><div class="card">${rows}</div><span class="hint">${hint}</span>`;
+    const note = (text) => `<div class="row"><span class="sub">${esc(text)}</span></div>`;
+    const how = 'Install the Home Assistant app on a phone, sign in at home and allow notifications.';
+    if (!app.homeAssistant?.url) return page(note('Connect Home Assistant first'), how);
+    if (!app.phones) loadPhones();
+    const { list, error } = app.phones;
+    if (error) return page(note(error), how);
+    if (!list) return page(note('Looking for phones…'), how);
+    const rows = list
+      .map((p) => {
+        const test = app.phoneTests[p.id];
+        const sub = test === 'busy' ? 'Sending…' : test === 'sent' ? 'Sent. Check the phone.' : test ?? '';
+        return `<div class="row"><span class="grow"><span class="title">${esc(p.name)}</span>${sub ? `<span class="sub">${esc(sub)}</span>` : ''}</span>
+          ${p.on ? `<button class="chip" data-test-phone="${esc(p.id)}" ${test === 'busy' ? 'disabled' : ''}>Test</button>` : ''}
+          <input type="checkbox" class="switch" data-phone="${esc(p.id)}" aria-label="${esc(p.name)}" ${p.on ? 'checked' : ''}></div>`;
+      })
+      .join('');
+    return page(rows || note('No phones yet'), rows ? 'Says which door or window opened, when the countdown starts and when the alarm goes off.' : how);
+  }
   if (r === '/settings/pins') {
     const rows = st.pins
       .map((p) => `<a class="row" href="#/settings/pins/edit/${encodeURIComponent(p.name)}"><span class="grow"><span class="title">${esc(p.name)}</span><span class="sub">${pinEnd(p.until)}</span></span>${chevron}</a>`)
@@ -957,7 +1013,8 @@ function settingsPage(r) {
   return `<h1>Settings</h1>
     <div class="card">${item('/settings/home-info', 'Home Info', 'M3 11l9-7 9 7v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z')}
       ${item('/settings/timing', 'Alarm timing', 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16z M12 8v4l3 2')}
-      ${item('/settings/speakers', 'Siren and speakers', 'M4 9v6h4l5 4V5L8 9z M17 9a4 4 0 0 1 0 6')}</div>
+      ${item('/settings/speakers', 'Siren and speakers', 'M4 9v6h4l5 4V5L8 9z M17 9a4 4 0 0 1 0 6')}
+      ${item('/settings/phones', 'Phone alerts', 'M6 16V11a6 6 0 0 1 12 0v5l2 2H4z M10 21h4')}</div>
     <div class="card">${item('/settings/devices', 'Devices', 'M9 5a3 3 0 1 0 0 6 3 3 0 0 0 0-6z M3 20a6 6 0 0 1 12 0 M16 4a3 3 0 0 1 0 6 M21 20a6 6 0 0 0-4-5.6')}
       ${item('/settings/pins', 'PINs', 'M5 11h14v10H5z M8 11V7a4 4 0 0 1 8 0v4')}
       ${item('/settings/sensors', 'Doors and windows', 'M5 3h10v18H5z M19 8v8')}</div>
@@ -997,6 +1054,7 @@ $app.addEventListener('click', (e) => {
   else if ('disarm' in t.dataset) disarm();
   else if ('cancelHandover' in t.dataset) closeHandover();
   else if (t.dataset.testSpeaker) testSpeaker(t.dataset.testSpeaker);
+  else if (t.dataset.testPhone) testPhone(t.dataset.testPhone);
   else if (t.dataset.removeDevice) remove('/api/devices', { id: t.dataset.removeDevice }, 'Remove this device? It can no longer arm or disarm.', '#/settings/devices');
   else if (t.dataset.removePin) remove('/api/pins', { name: t.dataset.removePin }, 'Remove this PIN?', '#/settings/pins');
   else if (t.dataset.key) pressKey(t.dataset.key);
@@ -1024,6 +1082,8 @@ $app.addEventListener('change', (e) => {
   if (roleFor) changeRole(roleFor, e.target.value);
   const speaker = e.target.dataset?.speaker;
   if (speaker) setSpeaker(speaker, e.target.checked);
+  const phone = e.target.dataset?.phone;
+  if (phone) setPhone(phone, e.target.checked);
   const sound = e.target.dataset?.volume;
   if (sound) saveVolume(sound, e.target.value);
 });
@@ -1066,6 +1126,7 @@ window.addEventListener('hashchange', () => {
   if (r === '/history') app.history = null;
   if (r.startsWith('/settings')) app.settings = null;
   if (r === '/settings/speakers') app.speakers = null;
+  if (r === '/settings/phones') app.phones = null;
   preview.pause();
   app.homeKit = null;
   app.newDevice = null;

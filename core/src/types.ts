@@ -101,6 +101,8 @@ export type Config = {
   sounds?: Sounds;
   /** Ids of HomePods switched off in Settings. Any other HomePod that is found is used by itself. */
   speakersOff?: string[];
+  /** Phones with the Home Assistant app that get no alerts. Any other phone does. */
+  phonesOff?: string[];
   users: User[];
   devices: Device[];
   defaults: { leaveSeconds: number; countdownSeconds: number };
