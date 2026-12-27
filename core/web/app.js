@@ -925,7 +925,7 @@ function settingsPage(r) {
     const { paired, code, qr, error } = app.homeKit;
     if (error) return `${back}<h1>Apple Home</h1>${row(error)}`;
     if (paired) return `${back}<h1>Apple Home</h1>${row('Added. Arm and disarm in the Home app or with Siri.')}
-      <span class="hint">For alerts, turn on notifications for Home Guard and Entry Countdown in the Home app.</span>`;
+      <span class="hint">For alerts, turn on notifications for Home Guard and Security Alert in the Home app.</span>`;
     return `${back}<h1>Apple Home</h1>${code ? `<div class="card qr">${qr}<b>${esc(code)}</b></div><span class="hint">In the Home app: + > Add Accessory, then scan this code</span>` : ''}`;
   }
   if (r === '/settings/sensors') {

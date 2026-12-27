@@ -4,7 +4,7 @@ import { qrSvg } from './qr.js';
 import { ArmMode, Config, Snapshot } from './types.js';
 
 /** Part of the notification on the phone, so it says what is going on. */
-const COUNTDOWN_NAME = 'Entry Countdown';
+const COUNTDOWN_NAME = 'Security Alert';
 
 const MODE_TO_HAP: Record<ArmMode, number> = {
   home: Characteristic.SecuritySystemTargetState.STAY_ARM,
@@ -72,6 +72,7 @@ export function startHomeKit(core: AlarmCore, config: Config, hapDir: string): B
 
   // HomeKit's security system has no countdown, so the Home app can't tell anyone about it. This
   // sensor opens only while the countdown runs, and the Home app can send a notification for that.
+  // The id stays the same whatever the name, so homes that already added it keep it.
   const entry = new Accessory(COUNTDOWN_NAME, uuid.generate('home-guard.entry-countdown'));
   const contact = entry.addService(Service.ContactSensor, COUNTDOWN_NAME).getCharacteristic(Characteristic.ContactSensorState);
   contact.onGet(() => countdownContact(core.snapshot()));

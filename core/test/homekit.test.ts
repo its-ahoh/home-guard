@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { AlarmCore } from '../src/alarm.js';
 import { countdownContact } from '../src/homekit.js';
 
-test('the Entry Countdown sensor opens only during the countdown', () => {
+test('the Security Alert sensor opens only during the countdown', () => {
   const core = new AlarmCore(() => [], { leaveSeconds: 0, countdownSeconds: 30 });
   const open = () => countdownContact(core.snapshot()) === 1;
   core.sensorChanged('door', true);
