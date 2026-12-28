@@ -21,9 +21,27 @@ CONF_ALARM_VOLUME = "alarm_volume"
 MAX_SECONDS = 600
 MAX_NAME = 40
 
-# Files in sounds/, made by core/sounds/make.py: <countdown or alarm>-<id>.wav
-COUNTDOWN_SOUNDS = {"bells": "Bells", "marimba": "Marimba", "harp": "Harp", "ping": "Ping"}
-ALARM_SOUNDS = {"mixed": "Mixed", "wail": "Wail", "twotone": "Two-tone", "beeps": "Beeps"}
+# Files in sounds/, made by sounds/make.py: <countdown or alarm>-<id>.wav, and notes-<id>.wav for chime.py
+COUNTDOWN_SOUNDS = {
+    "bells": "Bells",
+    "marimba": "Marimba",
+    "harp": "Harp",
+    "ping": "Ping",
+    "musicbox": "Music box",
+    "clock": "Clock",
+    "heartbeat": "Heartbeat",
+    "sonar": "Sonar",
+}
+ALARM_SOUNDS = {
+    "mixed": "Mixed",
+    "wail": "Wail",
+    "twotone": "Two-tone",
+    "beeps": "Beeps",
+    "yelp": "Yelp",
+    "horn": "Air horn",
+    "buzzer": "Buzzer",
+    "laser": "Laser",
+}
 
 DEFAULTS = {
     CONF_HOME_NAME: "",

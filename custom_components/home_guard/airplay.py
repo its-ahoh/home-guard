@@ -12,6 +12,7 @@ from dataclasses import dataclass
 import io
 import logging
 from pathlib import Path
+import time
 from typing import Any
 import wave
 
@@ -24,11 +25,16 @@ from pyatv.storage.memory_storage import MemoryStorage
 from pyatv.support.http import http_connect
 from pyatv.support.rtsp import RtspSession
 
+from . import chime
+
 _LOGGER = logging.getLogger(__name__)
 
 SOUNDS_DIR = Path(__file__).parent / "sounds"
 
 LOOP_SECONDS = 40
+# A countdown is sent in parts of at most this long, and goes on for a while in case the siren is late
+PART_SECONDS = 120
+EXTRA_SECONDS = 20
 RETRY_SECONDS = 1
 # How long the first speaker that is ready waits for the others to read their volume
 READ_SECONDS = 1.5
@@ -51,6 +57,9 @@ class Order:
     speakers: tuple[str, ...]
     sound: str
     volume: int
+    # For a countdown: its length, and when it ends in seconds since 1970
+    seconds: float = 0
+    ends_at: float = 0
 
 
 @dataclass(frozen=True)
@@ -94,6 +103,14 @@ def looped(file: Path, seconds: float) -> bytes:
         longer.setparams(params)
         longer.writeframes(frames * max(1, -int(-seconds * params.framerate // params.nframes)))
     return out.getvalue()
+
+
+def countdown_part(order: Order, now: float) -> bytes:
+    """What is left of the countdown, as a WAV file. It comes faster and faster."""
+    name = order.sound.removeprefix("countdown-")
+    begin = chime.next_start(order.seconds, min(order.seconds, max(0, order.seconds - (order.ends_at - now))))
+    seconds = min(PART_SECONDS, order.seconds - begin + EXTRA_SECONDS)
+    return chime.countdown(SOUNDS_DIR / f"notes-{name}.wav", chime.GAPS[name], order.seconds, begin, seconds)
 
 
 class Speaker:
@@ -256,19 +273,23 @@ class Player:
         self._unread = {s.id for s in speakers if not s.changed}
         self._all_read = asyncio.Event()
         file = SOUNDS_DIR / f"{order.sound}.wav"
-        sound = await asyncio.get_running_loop().run_in_executor(None, looped, file, 0 if once else LOOP_SECONDS)
-        self._tasks = [asyncio.create_task(self._keep_playing(s, order.volume, sound, once)) for s in speakers]
+        sound = None
+        if not order.ends_at:
+            sound = await asyncio.get_running_loop().run_in_executor(None, looped, file, 0 if once else LOOP_SECONDS)
+        self._tasks = [asyncio.create_task(self._keep_playing(s, order, sound, once)) for s in speakers]
         return self._tasks
 
-    async def _keep_playing(self, speaker: Speaker, volume: float, sound: bytes, once: bool) -> None:
+    async def _keep_playing(self, speaker: Speaker, order: Order, sound: bytes | None, once: bool) -> None:
+        """Without a `sound` it is a countdown, which depends on the time that is left."""
         turn, said = self._turn, ""
         while turn == self._turn:
             try:
                 await speaker.find()
                 if not speaker.changed:
                     await self._read_volume(speaker)
-                self._level = decibels(volume)
-                await speaker.play(volume, sound)
+                part = sound or await asyncio.get_running_loop().run_in_executor(None, countdown_part, order, time.time())
+                self._level = decibels(order.volume)
+                await speaker.play(order.volume, part)
                 if once:
                     return
             except Exception as err:

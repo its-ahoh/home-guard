@@ -580,8 +580,8 @@ function keypad() {
   return `<div class="dots">${dots}</div><div class="pin-error">${esc(app.pinError)}</div><div class="keypad">${keys}</div>`;
 }
 
-/** One row for each place, with an icon for its door, movement and somebody there. `mark` draws an icon, `sub` the small text. */
-function sensorRows(mark, sub = () => '') {
+/** One row for each place, with an icon for its door, movement and somebody there. `mark` draws an icon, `sub` the small text; a place with something `active` stands out. */
+function sensorRows(mark, sub = () => '', active = () => false) {
   const places = new Map();
   for (const s of app.sensors) {
     const [id, name] = s.place;
@@ -601,11 +601,11 @@ function sensorRows(mark, sub = () => '') {
         return s ? mark(s, k) : '<span></span>';
       });
       const text = sub(sensors);
-      return `<div class="row"><span class="grow"><span class="title">${esc(name)}</span>${text ? `<span class="sub">${text}</span>` : ''}</span>
+      return `<div class="row ${sensors.some(active) ? 'active' : ''}"><span class="grow"><span class="title">${esc(name)}</span>${text ? `<span class="sub">${text}</span>` : ''}</span>
         <span class="marks">${marks.join('')}</span></div>`;
     });
   const names = KINDS.map((k) => `<span>${app.sensors.some((s) => s.kind === k.id) ? k.label : ''}</span>`);
-  return `<div class="card"><div class="row names"><span class="marks">${names.join('')}</span></div>${html.join('')}</div>`;
+  return `<div class="card"><div class="row names"><span>Place</span><span class="marks">${names.join('')}</span></div>${html.join('')}</div>`;
 }
 
 function sensorsPage() {
@@ -624,7 +624,7 @@ function sensorsPage() {
     return snap.state !== 'disarmed' && snap.bypassedSensors.includes(door.id) ? 'Open, skipped while armed' : 'Open';
   };
   const edit = isOwner() ? `<a class="edit" href="#/settings/sensors" aria-label="Choose sensors">${icon(GEAR, 24)}</a>` : '';
-  return `<div class="title-bar">${title('Sensors')}${edit}</div>${sensorRows(mark, sub)}`;
+  return `<div class="title-bar">${title('Sensors')}${edit}</div>${sensorRows(mark, sub, (s) => used(s) && s.available && isOpen(s))}`;
 }
 
 const by = (e) => `By ${e.by ?? 'the Home app or an automation'}`;
@@ -698,7 +698,7 @@ function soundPage(sound, st) {
   const rows = st.soundChoices[sound].map((s) => `<label class="row"><span class="title">${esc(s.name)}</span>
     <input type="radio" class="pick" name="sound" data-sound="${sound}" value="${esc(s.id)}" ${s.id === st.sounds[sound] ? 'checked' : ''}></label>`);
   return `<a href="#/settings/speakers" class="back">${icon('M15 6l-6 6 6 6', 20, '#1D4ED8', 2)}Siren and speakers</a><h1>${SOUND_TITLES[sound]}</h1>
-    <div class="card">${rows.join('')}</div><span class="hint">Tap one to choose it and hear it on this phone.</span>`;
+    <div class="card">${rows.join('')}</div><span class="hint">Tap one to choose it and hear it here.${sound === 'countdown' ? ' It gets faster until the time is up.' : ''}</span>`;
 }
 
 function homeNameInput() {
@@ -759,7 +759,7 @@ function settingsPage(r) {
     const page = (rows) => `${back}<h1>Siren and speakers</h1><div class="card">${rows}</div>
       <div class="section-label">Sound</div><div class="card">${soundRow('countdown', st)}${soundRow('alarm', st)}</div>
       <div class="section-label">Volume</div><div class="card">${volumeRow('countdown', SOUND_TITLES.countdown, st.volumes.countdown)}${volumeRow('alarm', SOUND_TITLES.alarm, st.volumes.alarm)}</div>
-      <span class="hint">For all speakers. Test plays the countdown chime a bit louder. Afterwards, speakers go back to their own volume.</span>`;
+      <span class="hint">For all speakers. Test plays a short countdown, a bit louder. Afterwards, speakers go back to their own volume.</span>`;
     if (!app.speakers) loadList('speakers');
     const { list, error } = app.speakers;
     if (error) return page(note(error));
@@ -1080,15 +1080,16 @@ select.inline { border: none; background: transparent; color: var(--accent); fon
 .primary:disabled { background: #9CA3AF; }
 .primary.link { display: flex; align-items: center; justify-content: center; text-decoration: none; }
 .marks { display: grid; grid-template-columns: repeat(3, 44px); gap: 8px; flex-shrink: 0; }
-.mark { display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0; border: none; border-radius: 12px; background: var(--line-soft); color: var(--muted); }
-.mark.open { background: #FFEDD5; color: var(--count); }
+.mark { display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0; border: none; border-radius: 12px; background: #F9FAFB; color: #B4BAC4; }
+.mark.open { background: #EA580C; color: #fff; }
 .mark.warn { background: var(--warn-bg); color: var(--warn-text); }
-.mark.unused { background: none; color: #C4C9D1; }
+.mark.unused { background: linear-gradient(to top right, transparent 48.5%, #D1D5DB 48.5% 51.5%, transparent 51.5%) center / 26px 26px no-repeat; color: #D1D5DB; }
 button.mark { background: none; color: #9CA3AF; box-shadow: inset 0 0 0 1.5px #D1D5DB; }
 button.mark[aria-checked=true] { background: var(--accent); color: #fff; box-shadow: none; }
 button.mark:disabled { opacity: .5; cursor: default; }
-.row.names { justify-content: flex-end; min-height: 0; padding: 12px 16px 0; font-size: 12px; font-weight: 600; color: var(--faint); text-align: center; }
-.row.names + .row { border-top: none; }
+.row.names { min-height: 0; padding: 9px 16px; background: #FAFBFC; font-size: 12px; font-weight: 600; color: var(--faint); }
+.names .marks { text-align: center; }
+.row.active .title { font-weight: 600; }
 .locked { display: flex; align-items: center; gap: 12px; padding: 12px 12px 12px 16px; border-radius: 16px; background: var(--warn-bg); color: var(--warn-text); font-size: 15px; font-weight: 600; }
 .locked span { flex-grow: 1; }
 .locked button { height: 44px; padding: 0 20px; border: none; border-radius: 12px; background: var(--accent); color: #fff; font-weight: 600; }

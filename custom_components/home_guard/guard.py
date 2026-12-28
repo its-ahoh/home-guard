@@ -270,7 +270,7 @@ class Guard:
         return tuple(sorted(s.id for s in self.speakers.values() if (s.id not in off if s.homepod else s.id in on)))
 
     async def test_speaker(self, id: str) -> None:
-        """Plays the chime once, a bit louder than in a countdown."""
+        """Plays a short countdown, a bit louder than a real one."""
         if id not in self.speakers_on():
             raise Refused("Switch the speaker on first")
         volume = min(100, self.settings[CONF_COUNTDOWN_VOLUME] + TEST_LOUDER)
@@ -372,7 +372,14 @@ class Guard:
         settings, state = self.settings, self.alarm.snapshot.state
         order = None
         if state == COUNTDOWN:
-            order = Order(self.speakers_on(), f"countdown-{settings[CONF_COUNTDOWN_SOUND]}", settings[CONF_COUNTDOWN_VOLUME])
+            alarm = self.alarm.snapshot
+            order = Order(
+                self.speakers_on(),
+                f"countdown-{settings[CONF_COUNTDOWN_SOUND]}",
+                settings[CONF_COUNTDOWN_VOLUME],
+                alarm.countdown_seconds,
+                alarm.ends_at or 0,
+            )
         elif state == TRIGGERED:
             order = Order(self.speakers_on(), f"alarm-{settings[CONF_ALARM_SOUND]}", settings[CONF_ALARM_VOLUME])
         self.hass.async_create_background_task(self.player.set(order), "Home Guard sound")

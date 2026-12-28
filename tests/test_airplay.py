@@ -1,12 +1,15 @@
 import asyncio
+import io
+import time
 from unittest.mock import AsyncMock, Mock
+import wave
 
 from pyatv.conf import AppleTV, ManualService
 from pyatv.const import DeviceModel, OperatingSystem, Protocol
 from pyatv.interface import DeviceInfo
 import pytest
 
-from custom_components.home_guard import airplay
+from custom_components.home_guard import airplay, chime
 from custom_components.home_guard.airplay import Order, Player, SpeakerError, decibels
 
 CHIME = Order(("left", "right"), "countdown-bells", 25)
@@ -165,7 +168,8 @@ async def test_the_alarm_ends_a_test(room):
 def test_every_sound_is_there():
     from custom_components.home_guard.const import ALARM_SOUNDS, COUNTDOWN_SOUNDS
 
-    names = {f"countdown-{s}" for s in COUNTDOWN_SOUNDS} | {f"alarm-{s}" for s in ALARM_SOUNDS}
+    names = {f"{kind}-{s}" for s in COUNTDOWN_SOUNDS for kind in ("countdown", "notes")} | {f"alarm-{s}" for s in ALARM_SOUNDS}
+    assert chime.GAPS.keys() == COUNTDOWN_SOUNDS.keys()
     assert {f.stem for f in airplay.SOUNDS_DIR.glob("*.wav")} == names
 
 
@@ -194,3 +198,44 @@ def test_a_speaker_keeps_its_id_whichever_services_answer():
     assert airplay.speakers_from([device(Protocol.RAOP)]) == pod
     assert airplay.speakers_from([device(Protocol.AirPlay)]) == []
     assert airplay.speakers_from([device(Protocol.RAOP, os=OperatingSystem.MacOS)]) == []
+
+
+@pytest.mark.parametrize("total", [5, 10, 30, 600])
+def test_a_countdown_gets_faster_until_its_end(total):
+    pauses = [pause for _, pause in chime.starts(total, total)]
+    assert pauses == sorted(pauses, reverse=True)
+    assert (pauses[0], pauses[-1]) == (chime.SLOWEST, pytest.approx(chime.FASTEST))
+
+
+def played(order, now):
+    """The length in seconds, the loudest sample, and when the first sound comes."""
+    with wave.open(io.BytesIO(airplay.countdown_part(order, now))) as file:
+        samples = memoryview(file.readframes(file.getnframes())).cast("h")
+        first = next(i for i, x in enumerate(samples) if abs(x) > 500)
+        return len(samples) / file.getframerate(), max(map(abs, samples)) / 32767, first / file.getframerate()
+
+
+@pytest.mark.parametrize("name", chime.GAPS)
+def test_a_countdown_starts_at_once_and_stays_soft(name):
+    order = Order(("left",), f"countdown-{name}", 25, 30, ends_at=1030)
+    for now, seconds in ((1000, 50), (1000.5, 49), (1020, 30), (1035, 20)):
+        length, loudest, first = played(order, now)
+        assert length == pytest.approx(seconds, abs=1.6)
+        assert loudest < 0.7
+        assert first < 0.1
+
+
+def test_a_long_countdown_is_sent_in_parts():
+    order = Order(("left",), "countdown-ping", 25, 600, ends_at=1600)
+    assert played(order, 1000)[0] == airplay.PART_SECONDS
+
+
+async def test_a_countdown_plays_on_every_speaker(room):
+    player = Player(None, room.speaker)
+    order = Order(("left", "right"), "countdown-bells", 25, 30, time.time() + 30)
+    await player.set(order)
+    await until(lambda: room.playing == {"left": 25, "right": 25})
+    await player.set(SIREN)
+    await until(lambda: room.playing == {"left": 100, "right": 100})
+    await player.close()
+    assert room.level == -20.0
