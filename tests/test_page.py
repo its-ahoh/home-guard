@@ -1,5 +1,6 @@
 """What the page can ask, and who may ask it."""
 
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from pyatv.conf import AppleTV, ManualService
@@ -313,3 +314,39 @@ async def test_apple_home_gets_only_home_guard(hass, entry, owner):
         ALARM,
         "binary_sensor.home_guard_security_countdown",
     ]
+
+
+async def test_apple_home_uses_a_bridge_that_takes_every_alarm(hass, entry, owner):
+    bridge = MockConfigEntry(
+        domain="homekit",
+        title="My Bridge",
+        data={"name": "My Bridge", "port": 1},
+        options={"filter": {"include_domains": ["alarm_control_panel"]}},
+    )
+    bridge.add_to_hass(hass)
+    assert await owner.ask("apple_home") == {"state": "starting"}
+
+    accessories = {1: SimpleNamespace(entity_id="binary_sensor.front_door")}
+    driver = SimpleNamespace(state=SimpleNamespace(paired=True))
+    homekit = SimpleNamespace(driver=driver, status=1, bridge=SimpleNamespace(accessories=accessories))
+    bridge.runtime_data = SimpleNamespace(homekit=homekit, pairing_qr=None)
+    # It started before Home Guard was there
+    assert await owner.ask("apple_home") == {"state": "none", "bridge": "My Bridge"}
+
+    async def reload(entry_id):
+        assert entry_id == bridge.entry_id
+        accessories[2] = SimpleNamespace(entity_id=ALARM)
+
+    with (
+        patch.object(hass.config_entries, "async_reload", side_effect=reload) as reloaded,
+        patch.object(hass.config_entries.flow, "async_init") as made,
+    ):
+        assert await owner.ask("apple_home/setup") == {"state": "paired"}
+        assert await owner.ask("apple_home/setup") == {"state": "paired"}
+    reloaded.assert_called_once()
+    made.assert_not_called()
+
+
+async def test_apple_home_makes_its_own_bridge_when_another_leaves_the_alarm_out(hass, entry, owner):
+    MockConfigEntry(domain="homekit", data={"filter": {"include_domains": ["light"]}}).add_to_hass(hass)
+    assert await owner.ask("apple_home") == {"state": "none"}

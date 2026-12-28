@@ -757,7 +757,7 @@ function settingsPage(r) {
   if (r === '/settings/apple-home') {
     const note = (text) => `<div class="card"><div class="row"><span class="sub">${esc(text)}</span></div></div>`;
     if (!app.appleHome) loadAppleHome();
-    const { state, code, qr, error, busy } = app.appleHome;
+    const { state, code, qr, bridge, error, busy } = app.appleHome;
     const head = `${back}<h1>Apple Home</h1>`;
     if (error) return `${head}${note(error)}`;
     if (state === 'paired') return `${head}${note('Added. Arm and disarm in the Home app or with Siri.')}
@@ -765,7 +765,7 @@ function settingsPage(r) {
     if (state === 'waiting') return `${head}<div class="card qr"><img src="${esc(qr)}" alt="Setup code"><b>${esc(code)}</b></div><span class="hint">In the Home app: + > Add Accessory, then scan this code</span>`;
     if (state === 'starting' || busy) return `${head}${note('Starting…')}`;
     if (state === 'none') return `${head}${note('Arm and disarm in the Home app or with Siri, and get its alerts.')}<button class="primary" data-apple-home>Set up</button>
-      <span class="hint">This adds a HomeKit Bridge to Home Assistant, with only Home Guard in it.</span>`;
+      <span class="hint">${bridge ? `This restarts your HomeKit Bridge ${esc(bridge)}, which then adds Home Guard.` : 'This adds a HomeKit Bridge to Home Assistant, with only Home Guard in it.'}</span>`;
     return head;
   }
   if (r === '/settings/sensors') {

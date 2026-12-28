@@ -9,11 +9,13 @@ from typing import Any
 from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.entityfilter import FILTER_SCHEMA
 
 from .people import Refused
 
 HOMEKIT = "homekit"
 FIRST_PORT = 21070
+RUNNING = 1  # homekit.const.STATUS_RUNNING
 
 
 def _entities(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, str]:
@@ -22,13 +24,17 @@ def _entities(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, str]:
 
 
 def _bridge(hass: HomeAssistant, entry: ConfigEntry) -> ConfigEntry | None:
-    """The HomeKit Bridge that names our alarm, whoever made it."""
-    alarm = _entities(hass, entry).get("alarm_control_panel")
-    for bridge in hass.config_entries.async_entries(HOMEKIT, include_ignore=False):
-        settings = {**bridge.data, **bridge.options}
-        if alarm and alarm in settings.get("filter", {}).get("include_entities", []):
+    """The HomeKit Bridge that has our alarm: one that names it, or else one that takes every alarm."""
+    if not (alarm := _entities(hass, entry).get("alarm_control_panel")):
+        return None
+    every = None
+    for bridge in hass.config_entries.async_entries(HOMEKIT, include_ignore=False, include_disabled=False):
+        chosen = FILTER_SCHEMA({**bridge.data, **bridge.options}.get("filter", {}))
+        if chosen.explicitly_included(alarm):
             return bridge
-    return None
+        if every is None and chosen(alarm):
+            every = bridge
+    return every
 
 
 def status(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, Any]:
@@ -36,9 +42,14 @@ def status(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, Any]:
     if not (bridge := _bridge(hass, entry)):
         return {"state": "none"}
     data = getattr(bridge, "runtime_data", None)
-    driver = getattr(getattr(data, "homekit", None), "driver", None)
-    if driver is None:
+    homekit = getattr(data, "homekit", None)
+    driver = getattr(homekit, "driver", None)
+    if driver is None or homekit.status != RUNNING:
         return {"state": "starting"}
+    # A bridge only picks up new devices when it starts
+    alarm = _entities(hass, entry)["alarm_control_panel"]
+    if homekit.bridge and alarm not in [getattr(a, "entity_id", None) for a in homekit.bridge.accessories.values()]:
+        return {"state": "none", "bridge": bridge.title}
     if driver.state.paired:
         return {"state": "paired"}
     if not (qr := data.pairing_qr):
@@ -60,8 +71,10 @@ def _free_port(taken: set[int]) -> int:
 
 
 async def set_up(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Makes a HomeKit Bridge with only the alarm and its countdown."""
-    if _bridge(hass, entry):
+    """Uses the HomeKit Bridge that takes the alarm, or makes one with only the alarm and its countdown."""
+    if bridge := _bridge(hass, entry):
+        if status(hass, entry)["state"] == "none":
+            await hass.config_entries.async_reload(bridge.entry_id)
         return
     ours = _entities(hass, entry)
     bridges = hass.config_entries.async_entries(HOMEKIT)
