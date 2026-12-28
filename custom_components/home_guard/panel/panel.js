@@ -58,8 +58,8 @@ const kindOf = (id) => app.sensors.find((s) => s.id === id)?.kind ?? DOORS;
 const did = (kind) => ((kind ?? DOORS) === DOORS ? 'opened' : 'noticed movement');
 const KINDS = [
   { id: DOORS, label: 'Door', icon: DOOR, on: 'M13 4h3a2 2 0 0 1 2 2v14 M2 20h3 M13 20h9 M10 12v.01 M13 4.56v16.16a1 1 0 0 1-1.24.97L5 20V5.56a2 2 0 0 1 1.52-1.94l4-1A2 2 0 0 1 13 4.56z' },
-  { id: 'motion', label: 'Movement', icon: 'M13 3a1 1 0 1 0 0 2 1 1 0 0 0 0-2z M7 21l3-4 M16 21l-2-4-3-3 1-6 M6 12l2-3 4-1 3 3 3 1' },
-  { id: 'occupancy', label: 'Somebody there', icon: PERSON },
+  { id: 'motion', label: 'Motion', icon: 'M13 3a1 1 0 1 0 0 2 1 1 0 0 0 0-2z M7 21l3-4 M16 21l-2-4-3-3 1-6 M6 12l2-3 4-1 3 3 3 1' },
+  { id: 'occupancy', label: 'Person', icon: PERSON },
 ];
 const sensorName = (id) => app.sensors.find((s) => s.id === id)?.name ?? id;
 const modeLabel = (m) => MODES.find((x) => x.id === m)?.label ?? '';
@@ -573,8 +573,8 @@ function sensorRows(mark, sub = () => '') {
       return `<div class="row"><span class="grow"><span class="title">${esc(name)}</span>${text ? `<span class="sub">${text}</span>` : ''}</span>
         <span class="marks">${marks.join('')}</span></div>`;
     });
-  const legend = KINDS.filter((k) => app.sensors.some((s) => s.kind === k.id)).map((k) => `<span>${icon(k.icon, 18)}${k.label}</span>`);
-  return `<div class="card">${html.join('')}</div><div class="legend">${legend.join('')}</div>`;
+  const names = KINDS.map((k) => `<span>${app.sensors.some((s) => s.kind === k.id) ? k.label : ''}</span>`);
+  return `<div class="card"><div class="row names"><span class="marks">${names.join('')}</span></div>${html.join('')}</div>`;
 }
 
 function sensorsPage() {
@@ -827,7 +827,7 @@ function settingsPage(r) {
       (s, k) => `<button class="mark" role="switch" aria-checked="${s[mode]}" aria-label="${esc(s.name)}" data-watch="${esc(s.id)}" ${locked ? 'disabled' : ''}>${icon(k.icon, 24)}</button>`,
     );
     return `${back}<h1>Sensors</h1><div class="modes">${modes.join('')}</div>
-      <span class="hint">${locked ? 'Disarm first to change this.' : `Blue sets off the alarm in ${modeLabel(mode)}. Tap to change.`}</span>${rows}`;
+      ${locked ? '<div class="locked"><span>Locked while the alarm is on</span><button data-disarm>Disarm</button></div>' : `<span class="hint">Blue sets off the alarm in ${modeLabel(mode)}. Tap to change.</span>`}${rows}`;
   }
   const item = (href, title, d) =>
     `<a class="row" href="#${href}"><span class="ico">${icon(d, 22)}</span><span class="grow"><span class="title">${title}</span></span>${chevron}</a>`;
@@ -1056,8 +1056,11 @@ select.inline { border: none; background: transparent; color: var(--accent); fon
 button.mark { background: none; color: #9CA3AF; box-shadow: inset 0 0 0 1.5px #D1D5DB; }
 button.mark[aria-checked=true] { background: var(--accent); color: #fff; box-shadow: none; }
 button.mark:disabled { opacity: .5; cursor: default; }
-.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; padding: 0 4px; font-size: 13px; color: var(--faint); }
-.legend span { display: flex; align-items: center; gap: 6px; }
+.row.names { justify-content: flex-end; min-height: 0; padding: 12px 16px 0; font-size: 12px; font-weight: 600; color: var(--faint); text-align: center; }
+.row.names + .row { border-top: none; }
+.locked { display: flex; align-items: center; gap: 12px; padding: 12px 12px 12px 16px; border-radius: 16px; background: var(--warn-bg); color: var(--warn-text); font-size: 15px; font-weight: 600; }
+.locked span { flex-grow: 1; }
+.locked button { height: 44px; padding: 0 20px; border: none; border-radius: 12px; background: var(--accent); color: #fff; font-weight: 600; }
 .modes { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; border-radius: 14px; background: var(--line); }
 .modes button { display: flex; align-items: center; justify-content: center; gap: 8px; height: 44px; border: none; border-radius: 11px; background: none; color: var(--muted); font-weight: 600; }
 .modes button[aria-pressed=true] { background: var(--card); color: var(--accent); }
