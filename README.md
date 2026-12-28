@@ -35,8 +35,7 @@ flowchart LR
 Follow [core/README.md](core/README.md). It covers installing the core, connecting Home Assistant and
 pairing your phone.
 
-**Status:** early version. Tested with Home Assistant and a simulated sensor; not yet with real sensors, the
-Home app or a HomePod. Don't rely on it as your only alarm.
+**Status:** early version. Don't rely on it as your only alarm.
 
 ## Home Assistant integration (new, in progress)
 
@@ -80,3 +79,9 @@ pytest
 | `core/web/` | The web app, served by the core (plain HTML and JavaScript, no build step) |
 | `custom_components/home_guard/` | The Home Assistant integration (Python) |
 | `app/` | An Expo (React Native) app. Paused, and behind the core; use the web app |
+
+## License
+
+[Apache License 2.0](LICENSE). Copyright 2026 its-ahoh and the Home Guard contributors.
+
+The sounds are made by the scripts in `sounds/` and `core/sounds/`, and have the same license.
