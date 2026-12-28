@@ -81,7 +81,7 @@ docker build -t ghcr.io/its-ahoh/home-guard .
 docker compose up -d --pull never
 ```
 
-A tag such as `v0.2.0` makes GitHub publish the image for Intel and ARM.
+A tag such as `core-v0.2.0` makes GitHub publish the image for Intel and ARM.
 
 </details>
 

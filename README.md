@@ -1,17 +1,8 @@
 # Home Guard
 
-A home alarm that runs on your own machine. It watches the doors and windows you have in
-[Home Assistant](https://www.home-assistant.io), sounds a siren on your HomePods, and appears in
-Apple Home as a security system.
-
-```mermaid
-flowchart LR
-  S["Door and window sensors<br/>ecobee, Matter, Thread, Zigbee"] --> HA["Home Assistant<br/>(required)"]
-  HA --> C["Home Guard core"]
-  C --> W["Web app<br/>phones and tablets"]
-  C --> H["Apple Home<br/>arm, disarm, notifications"]
-  C --> P["HomePods<br/>chime and siren"]
-```
+A home alarm for [Home Assistant](https://www.home-assistant.io). It watches your doors, windows and movement sensors,
+sounds a siren on your HomePods, and appears in Apple Home as a security system. It runs in your own home, without a
+cloud service or a subscription.
 
 <p>
   <img src="docs/armed.png" width="19%" alt="Armed, with buttons for Disarm, Home and Away">
@@ -23,38 +14,41 @@ flowchart LR
 
 ## What it does
 
-- **Arm** as Home or Away, from the web app, the Home app or Siri. Both watch every door and
-  window. Away gives you time to leave first; Home arms at once.
-- **Countdown** when a door or window opens while armed. Disarm in time, or the siren starts.
+- **Arm** as Home or Away, from its page in Home Assistant, the Home app or Siri. Away gives you time to leave first;
+  Home arms at once.
+- **Countdown** when a door or window opens while armed. The chime gets faster until the time is up. Disarm in time, or
+  the siren starts.
 - **Disarm** with one tap on your own phone, or with a PIN on a shared screen such as a wall tablet.
-- **Movement and occupancy sensors**, and cameras that report movement, only count in Away unless you choose otherwise
-  (Home Assistant integration only).
-
-## What you need
-
-- Home Assistant, with your door and window sensors in it
-- A machine that is always on, for the core: a NAS, a Raspberry Pi or a mini PC. The one running Home
-  Assistant is fine.
-- For Apple Home: an iPhone or iPad, and a home hub (HomePod or Apple TV) for use away from home
-- For the siren: a HomePod or another AirPlay speaker
-
-## Get started
-
-Follow [core/README.md](core/README.md). It covers installing the core, connecting Home Assistant and
-pairing your phone.
+- **Choose the sensors** for Home and for Away. Movement and occupancy sensors, and cameras that report movement, only
+  count in Away unless you choose otherwise.
+- **Phone alerts** that name the door and have a Disarm button.
 
 **Status:** early version. Don't rely on it as your only alarm.
 
-## Home Assistant integration (new, in progress)
+## What you need
 
-Home Guard is becoming a Home Assistant integration, so that it needs no Docker container of its own. It does what the
-core does, on a page of its own in Home Assistant.
+- Home Assistant 2026.10 or newer, with your sensors in it
+- For the siren: a HomePod or another AirPlay speaker
+- For phone alerts: the Home Assistant app
+- For Apple Home: an iPhone or iPad, and a home hub (HomePod or Apple TV) for use away from home
 
-1. Copy `custom_components/home_guard` into the `custom_components` folder next to Home Assistant's
-   `configuration.yaml`, and restart Home Assistant. It needs version 2026.10 or newer.
-2. Settings > Devices & services > Add integration > Home Guard.
-3. Open **Home Guard** in the sidebar and name your home. Under Settings, test the speakers and phones, and set up
-   Apple Home.
+## Install
+
+With [HACS](https://hacs.xyz):
+
+1. In HACS, open the menu at the top right > **Custom repositories**. Add `https://github.com/its-ahoh/home-guard` with
+   the type **Integration**. Or use this button:
+
+   [![Open Home Guard in HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=its-ahoh&repository=home-guard&category=integration)
+2. Open **Home Guard** in HACS, choose **Download**, and restart Home Assistant.
+3. Settings > Devices & services > Add integration > **Home Guard**.
+4. Open **Home Guard** in the sidebar and name your home. Under Settings, test the speakers and phones, and set up Apple
+   Home.
+
+Without HACS: copy `custom_components/home_guard` into the `custom_components` folder next to Home Assistant's
+`configuration.yaml`, restart, and go on with step 3.
+
+## People and roles
 
 People sign in with their Home Assistant account. Each account has a role, checked for everything it does:
 
@@ -69,8 +63,19 @@ People sign in with their Home Assistant account. Each account has a role, check
 - Phone alerts go to phones with the Home Assistant app. They name the door and have a Disarm button. Away from home, the
   page and that button need remote access to Home Assistant.
 - The Home app and automations of Home Assistant arm and disarm without a PIN.
-- When both this and the core run, arm only one of them, and switch off Security Countdown under Doors and windows in the
-  core.
+
+## Folders
+
+| Folder | What it is |
+| --- | --- |
+| `custom_components/home_guard/` | The Home Assistant integration (Python) |
+| `tests/` | Its tests |
+| `sounds/` | The script that makes its sounds |
+| `core/` | The older version, a Docker container of its own (TypeScript). See [core/README.md](core/README.md) |
+| `app/` | An Expo (React Native) app for the older version. Paused |
+
+If you run both versions, arm only one of them, and switch off Security Countdown under Doors and windows in the older
+one.
 
 To run its tests, with Python 3.14.2 or newer:
 
@@ -78,15 +83,6 @@ To run its tests, with Python 3.14.2 or newer:
 pip install pytest-homeassistant-custom-component pyatv==0.18.0 "srptools<2" home-assistant-frontend
 pytest
 ```
-
-## Folders
-
-| Folder | What it is |
-| --- | --- |
-| `core/` | The alarm, its local API and the HomeKit accessory (TypeScript, Node.js) |
-| `core/web/` | The web app, served by the core (plain HTML and JavaScript, no build step) |
-| `custom_components/home_guard/` | The Home Assistant integration (Python) |
-| `app/` | An Expo (React Native) app. Paused, and behind the core; use the web app |
 
 ## License
 
