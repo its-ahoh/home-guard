@@ -14,6 +14,7 @@ from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .alarm import AWAY, COUNTDOWN, DISARMED, HOME, LEAVING, TRIGGERED
+from .const import DOOR
 from .entity import HomeGuardEntity
 from .guard import HomeGuardConfigEntry
 from .people import Refused
@@ -51,12 +52,12 @@ class HomeGuardAlarm(HomeGuardEntity, AlarmControlPanelEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        s, name = self.guard.alarm.snapshot, self.guard.name_of
+        s, name, kind = self.guard.alarm.snapshot, self.guard.name_of, self.guard.kind
         return {
             "mode": s.mode,
             "tripped_by": name(s.tripped_by) if s.tripped_by else None,
-            "open": [name(i) for i in s.open],
-            "ignored_until_closed": [name(i) for i in s.bypassed],
+            "open": [name(i) for i in s.open if kind(i) == DOOR],
+            "ignored_until_closed": [name(i) for i in s.bypassed if kind(i) == DOOR],
             "not_responding": [name(i) for i in self.guard.not_responding()],
         }
 

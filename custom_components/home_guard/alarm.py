@@ -1,6 +1,6 @@
 """The alarm itself: five states, and nothing of Home Assistant.
 
-    disarmed -arm-> leaving -time to leave ends-> armed -door/window opens-> countdown
+    disarmed -arm-> leaving -time to leave ends-> armed -sensor opens-> countdown
     (only Away has a time to leave; Home goes straight to armed)
     countdown -countdown ends-> triggered;   any state -disarm-> disarmed
 """
@@ -41,7 +41,7 @@ class Snapshot:
     countdown_seconds: int = 0
     # Sensor that started the countdown
     tripped_by: str | None = None
-    # Sensors that are open right now
+    # Sensors that are open, or notice somebody, right now
     open: list[str] = field(default_factory=list)
     # Sensors that were open when arming; ignored until they close
     bypassed: list[str] = field(default_factory=list)
@@ -130,17 +130,21 @@ class Alarm:
         s.changed_by = by
         self._changed(DISARMED)
 
-    def sensor_changed(self, sensor: str, is_open: bool) -> None:
-        """A door or window opened or closed. Telling the same twice does nothing."""
+    def sensor_changed(self, sensor: str, is_open: bool, *, trips: bool = True, log: bool = True) -> None:
+        """A door opened or closed, or movement began or ended. Telling the same twice does nothing.
+
+        `trips`: it counts in the mode in use. `log`: opening and closing go into the history.
+        """
         s = self.snapshot
         if is_open == (sensor in s.open):
             return
         if not is_open:
             self.forget_sensor(sensor)
-            self._on_event("sensor_closed", sensor)
+            if log:
+                self._on_event("sensor_closed", sensor)
             return
         s.open = [*s.open, sensor]
-        if s.state == ARMED and sensor not in s.bypassed:
+        if s.state == ARMED and trips and sensor not in s.bypassed:
             s.tripped_by = sensor
             s.changed_by = None
             s.incident = secrets.token_hex(4)
@@ -151,10 +155,13 @@ class Alarm:
             else:
                 self._enter(TRIGGERED)
             self._on_change()
-            self._on_event("sensor_open", sensor)
+            if log:
+                self._on_event("sensor_open", sensor)
             self._on_event(s.state, sensor)
             return
-        self._changed("sensor_open", sensor)
+        self._on_change()
+        if log:
+            self._on_event("sensor_open", sensor)
 
     def forget_sensor(self, sensor: str) -> None:
         """It closed, or it isn't watched any more."""

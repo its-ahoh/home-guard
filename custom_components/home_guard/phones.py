@@ -1,4 +1,4 @@
-"""Alerts on phones and tablets with the Home Assistant app. They name the door, and have a button to disarm."""
+"""Alerts on phones and tablets with the Home Assistant app. They name the sensor, and have a button to disarm."""
 
 from __future__ import annotations
 
@@ -51,11 +51,11 @@ def phones(hass: HomeAssistant) -> list[Phone]:
     return sorted(found, key=lambda p: p.name)
 
 
-def alarm_message(event: str, door: str, seconds: int, incident: str | None) -> dict[str, Any]:
+def alarm_message(event: str, what: str, seconds: int, incident: str | None) -> dict[str, Any]:
     if event == "countdown":
-        title, text, how = f"{door} opened", f"Countdown started. Disarm within {seconds} seconds.", COUNTDOWN
+        title, text, how = what, f"Countdown started. Disarm within {seconds} seconds.", COUNTDOWN
     else:
-        title, text, how = f"ALARM: {door} opened", "The alarm is going off.", ALARM
+        title, text, how = f"ALARM: {what}", "The alarm is going off.", ALARM
     # iOS opens "url", Android "clickAction". The alarm replaces the message about its countdown.
     page = f"/{PANEL_URL}"
     disarm = {"action": f"{DISARM_ACTION}{incident}", "title": "Disarm", "destructive": True, "authenticationRequired": True}

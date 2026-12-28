@@ -66,7 +66,7 @@ async def test_the_page_follows_every_change(hass, entry, owner):
     first = (await owner.ws.receive_json())["event"]["state"]
     assert (await owner.ws.receive_json())["success"]
     assert first["snapshot"]["state"] == "disarmed"
-    assert first["sensors"] == [{"id": FRONT, "name": "front_door", "watch": True, "available": True}]
+    assert first["sensors"] == [{"id": FRONT, "name": "front_door", "kind": "door", "home": True, "away": True, "available": True}]
     assert (first["me"]["name"], first["me"]["role"], first["homeName"]) == ("Alex", "owner", "")
     assert first["defaults"] == {"leaveSeconds": 20, "countdownSeconds": 10}
 
@@ -92,7 +92,7 @@ async def test_members_arm_and_disarm_but_change_nothing(hass, entry, owner, ope
     for command, data in {
         "settings": {},
         "settings/update": {"leave_seconds": 0},
-        "sensor": {"item": FRONT, "on": False},
+        "sensor": {"item": FRONT, "mode": "home", "on": False},
         "speakers": {},
         "speaker": {"item": "pod", "on": False},
         "speaker/test": {"item": "pod"},
@@ -154,12 +154,12 @@ async def test_settings(hass, entry, owner, played):
     assert await owner.ask("settings/update", alarm_volume=0) == "invalid_format"
     assert await owner.ask("settings/update", alarm_sound="nothing") == "invalid_format"
 
-    await owner.ask("sensor", item=FRONT, on=False)
+    await owner.ask("sensor", item=FRONT, mode="away", on=False)
     await owner.ask("speaker", item="pod", on=False)
     await owner.ask("speaker", item="tv", on=True)
     await owner.ask("arm", mode="away")
     assert state(hass) == "armed_away"
-    assert await owner.ask("sensor", item=FRONT, on=True) == "refused"
+    assert await owner.ask("sensor", item=FRONT, mode="away", on=True) == "refused"
     door(hass, "on")
     await hass.async_block_till_done()
     assert state(hass) == "armed_away"

@@ -19,7 +19,8 @@ flowchart LR
   window. Away gives you time to leave first; Home arms at once.
 - **Countdown** when a door or window opens while armed. Disarm in time, or the siren starts.
 - **Disarm** with one tap on your own phone, or with a PIN on a shared screen such as a wall tablet.
-- **No motion sensors**, so pets and people at home don't set it off.
+- **Movement and occupancy sensors**, and cameras that report movement, only count in Away unless you choose otherwise
+  (Home Assistant integration only).
 
 ## What you need
 

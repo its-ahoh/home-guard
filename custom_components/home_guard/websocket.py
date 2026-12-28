@@ -74,7 +74,8 @@ def _entry(entry: dict[str, Any]) -> dict[str, Any]:
 
 
 async def _state(guard: Guard, connection: Connection) -> dict[str, Any]:
-    s, settings, watched = guard.alarm.snapshot, guard.settings, guard.watched()
+    s, settings = guard.alarm.snapshot, guard.settings
+    home, away = guard.watched(HOME), guard.watched(AWAY)
     user = connection.user
     _, role = await guard.people.find(user.id)
     ids = sorted({*guard.sensors, *s.open}, key=lambda i: guard.name_of(i).lower())
@@ -90,7 +91,15 @@ async def _state(guard: Guard, connection: Connection) -> dict[str, Any]:
             "since": _ms(s.since),
         },
         "sensors": [
-            {"id": i, "name": guard.name_of(i), "watch": i in watched, "available": guard.sensors.get(i, False)} for i in ids
+            {
+                "id": i,
+                "name": guard.name_of(i),
+                "kind": guard.kind(i),
+                "home": i in home,
+                "away": i in away,
+                "available": guard.sensors.get(i, False),
+            }
+            for i in ids
         ],
         "defaults": {"leaveSeconds": settings[CONF_LEAVE_SECONDS], "countdownSeconds": settings[CONF_COUNTDOWN_SECONDS]},
         "homeName": settings[CONF_HOME_NAME],
@@ -201,9 +210,9 @@ SWITCH = {probatio.Required("item"): str, probatio.Required("on"): bool}
 ITEM = {probatio.Required("item"): str}
 
 
-@command("sensor", SWITCH)
+@command("sensor", {**SWITCH, probatio.Required("mode"): probatio.In([HOME, AWAY])})
 async def sensor(hass: HomeAssistant, guard: Guard, connection: Connection, msg: dict[str, Any]) -> None:
-    guard.set_watch(msg["item"], msg["on"])
+    guard.set_watch(msg["item"], msg["mode"], msg["on"])
 
 
 @command("speakers")

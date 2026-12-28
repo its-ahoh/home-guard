@@ -51,6 +51,15 @@ const icon = (d, size = 24, color = 'currentColor', width = 1.8) =>
     .map((p, i) => `<path d="${i ? 'M' + p : p}"/>`)
     .join('')}</svg>`;
 const chevron = `<span class="chev">${icon('M9 6l6 6-6 6', 18, '#9CA3AF', 2)}</span>`;
+const PERSON = 'M12 4a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z M5 20a7 7 0 0 1 14 0';
+const DOORS = 'door';
+const kindOf = (id) => app.sensors.find((s) => s.id === id)?.kind ?? DOORS;
+const did = (kind) => ((kind ?? DOORS) === DOORS ? 'opened' : 'noticed movement');
+const KINDS = [
+  { id: DOORS, label: 'Doors and windows' },
+  { id: 'motion', label: 'Movement' },
+  { id: 'occupancy', label: 'Somebody there' },
+];
 const sensorName = (id) => app.sensors.find((s) => s.id === id)?.name ?? id;
 const modeLabel = (m) => MODES.find((x) => x.id === m)?.label ?? '';
 const now = () => Date.now() + app.clockOffset;
@@ -232,7 +241,7 @@ function chooseSound(sound, id) {
   if (app.settings.sounds[sound] !== id) saveSettings({ [`${sound}_sound`]: id });
 }
 
-const setWatch = (item, on) => attempt(() => api('sensor', { item, on }));
+const setWatch = (item, mode, on) => attempt(() => api('sensor', { item, mode, on }));
 
 /** `what` is 'speakers' or 'phones'. */
 async function loadList(what) {
@@ -453,14 +462,14 @@ function offlineBanner() {
 
 function homePage() {
   const snap = app.snapshot;
-  const open = snap.openSensors.map(sensorName);
-  const watched = app.sensors.filter((s) => s.watch);
+  const open = snap.openSensors.filter((id) => kindOf(id) === DOORS).map(sensorName);
+  const watched = app.sensors.filter((s) => (snap.mode ? s[snap.mode] : s.home || s.away));
   const silent = watched.filter((s) => !s.available).map((s) => s.name);
   const notResponding = silent.length ? `Not responding: ${esc(silent.join(', '))}` : '';
   let cls = '';
   let big = 'Disarmed';
   let sub = 'All doors and windows closed';
-  if (!watched.length) sub = 'No doors or windows in Home Assistant yet';
+  if (!watched.length) sub = 'No sensors in use yet';
   else if (open.length || notResponding) sub = [open.length ? `${open.length} open: ${esc(open.join(', '))}` : '', notResponding].filter(Boolean).join('<br>');
   if (snap.state === 'leaving') {
     cls = 'armed';
@@ -488,11 +497,11 @@ function countdownScreen() {
   const left = secondsLeft();
   const pct = snap.countdownSeconds ? Math.round((left / snap.countdownSeconds) * 100) : 0;
   return `<div style="background:var(--count-bg);display:flex;flex-direction:column"><div class="full countdown">
-    <div class="head"><h1>Door opened</h1><span class="tag">Armed · ${modeLabel(snap.mode)}</span></div>
+    <div class="head"><h1>${kindOf(snap.trippedBy) === DOORS ? 'Door opened' : 'Movement'}</h1><span class="tag">Armed · ${modeLabel(snap.mode)}</span></div>
     <div><div class="seconds" data-seconds>${left}</div>
       <div style="text-align:center;font-size:15px;color:#9A3412;margin:6px 0 12px">seconds until the alarm</div>
       <div class="bar"><div data-bar style="width:${pct}%"></div></div></div>
-    <div class="what">${icon(DOOR, 24, '#C2410C')}${esc(sensorName(snap.trippedBy))}</div>
+    <div class="what">${icon(kindOf(snap.trippedBy) === DOORS ? DOOR : PERSON, 24, '#C2410C')}${esc(sensorName(snap.trippedBy))}</div>
     ${app.offline ? offlineBanner() : ''}
     ${isShared() ? keypad() : `<button class="big-btn" data-disarm>Disarm</button>`}
   </div></div>`;
@@ -502,7 +511,7 @@ function alarmScreen() {
   const snap = app.snapshot;
   return `<div style="background:var(--alarm);display:flex;flex-direction:column"><div class="full alarm-screen">
     <div class="center">${icon(SHIELD + ' M12 8v5 M12 16h.01', 64, '#fff', 1.6)}<h1>ALARM</h1>
-      <div style="font-size:16px">${esc(sensorName(snap.trippedBy))} opened at ${fmtTime(snap.since)}</div></div>
+      <div style="font-size:16px">${esc(sensorName(snap.trippedBy))} ${did(kindOf(snap.trippedBy))} at ${fmtTime(snap.since)}</div></div>
     <div class="actions"><a href="tel:911">Call 911</a><a href="#/history">What happened</a></div>
     ${app.offline ? offlineBanner() : ''}
     ${isShared() ? keypad() : `<button class="big-btn" data-disarm>Stop alarm and disarm</button>`}
@@ -530,32 +539,39 @@ function keypad() {
   return `<div class="dots">${dots}</div><div class="pin-error">${esc(app.pinError)}</div><div class="keypad">${keys}</div>`;
 }
 
+/** One card for each kind of sensor, with `row` for each one. */
+function sensorCards(row, head = '') {
+  const cards = KINDS.map(({ id, label }) => {
+    const rows = app.sensors.filter((s) => s.kind === id).map(row);
+    return rows.length ? `<div class="section-label">${label}</div><div class="card">${head}${rows.join('')}</div>` : '';
+  });
+  return cards.join('') || '<div class="card"><div class="row"><span class="sub">No sensors yet</span></div></div>';
+}
+
 function sensorsPage() {
   const snap = app.snapshot;
-  const rows = app.sensors
-    .map((s) => {
-      const open = snap.openSensors.includes(s.id);
-      const skipped = snap.bypassedSensors.includes(s.id) && snap.state !== 'disarmed';
-      const [label, cls] = !s.watch ? ['Off', ''] : !s.available ? ['Not responding', 'warn'] : open ? ['Open', 'open'] : ['Closed', ''];
-      const pill = `<span class="pill ${cls}">${label}</span>`;
-      return `<div class="row"><span class="grow"><span class="title">${esc(s.name)}</span>${skipped ? '<span class="sub">Skipped while armed</span>' : ''}</span>
-        ${pill}</div>`;
-    })
-    .join('');
-  return `${title('Sensors')}<div class="card">${rows || '<div class="row"><span class="sub">No sensors yet</span></div>'}</div>`;
+  return `${title('Sensors')}${sensorCards((s) => {
+    const open = snap.openSensors.includes(s.id);
+    const skipped = snap.bypassedSensors.includes(s.id) && snap.state !== 'disarmed' && s.kind === DOORS;
+    const [on, off] = s.kind === DOORS ? ['Open', 'Closed'] : ['Movement', 'Quiet'];
+    const [label, cls] = !s.home && !s.away ? ['Off', ''] : !s.available ? ['Not responding', 'warn'] : open ? [on, 'open'] : [off, ''];
+    const sub = skipped ? 'Skipped while armed' : s.home === s.away ? '' : `Only in ${s.home ? 'Home' : 'Away'}`;
+    return `<div class="row"><span class="grow"><span class="title">${esc(s.name)}</span>${sub ? `<span class="sub">${sub}</span>` : ''}</span>
+      <span class="pill ${cls}">${label}</span></div>`;
+  })}`;
 }
 
 const by = (e) => `By ${e.by ?? 'the Home app or an automation'}`;
 const EVENT_TEXT = {
   triggered: (e) => ['Alarm', e.sensor],
-  countdown: (e) => ['Countdown started', `${e.sensor} opened`],
+  countdown: (e) => ['Countdown started', `${e.sensor} ${did(e.kind)}`],
   wrong_pin: () => ['Wrong PIN', ''],
   armed: (e) => [`Armed · ${modeLabel(e.mode)}`, by(e)],
   leaving: (e) => [`Arming · ${modeLabel(e.mode)}`, by(e)],
   disarmed: (e) => ['Disarmed', by(e)],
   sensor_open: (e) => [`${e.sensor} opened`, ''],
   sensor_closed: (e) => [`${e.sensor} closed`, ''],
-  restarted: () => ['Home Assistant started again', 'Doors and windows were not watched until now'],
+  restarted: () => ['Home Assistant started again', 'Sensors were not watched until now'],
 };
 const FILTERS = {
   all: () => true,
@@ -710,7 +726,7 @@ function settingsPage(r) {
           <input type="checkbox" class="switch" data-phone="${esc(p.id)}" aria-label="${esc(p.name)}" ${p.on ? 'checked' : ''}></div>`;
       })
       .join('');
-    return page(rows || note('No phones yet'), rows ? 'Says which door or window opened, when the countdown starts and when the alarm goes off.' : how);
+    return page(rows || note('No phones yet'), rows ? 'Says which sensor went off, when the countdown starts and when the alarm goes off.' : how);
   }
   if (r === '/settings/pins') {
     const rows = st.pins
@@ -769,10 +785,14 @@ function settingsPage(r) {
     return head;
   }
   if (r === '/settings/sensors') {
-    const rows = app.sensors
-      .map((s) => `<label class="row"><span class="title">${esc(s.name)}</span><input type="checkbox" class="switch" data-watch="${esc(s.id)}" ${s.watch ? 'checked' : ''}></label>`)
-      .join('');
-    return `${back}<h1>Doors and windows</h1><div class="card">${rows || '<div class="row"><span class="sub">No doors or windows yet</span></div>'}</div>`;
+    const head = `<div class="row modes">${MODES.map((m) => `<span>${m.label}</span>`).join('')}</div>`;
+    const cards = sensorCards(
+      (s) => `<div class="row"><span class="grow"><span class="title">${esc(s.name)}</span></span>${MODES.map(
+        (m) => `<input type="checkbox" class="switch" data-watch="${esc(s.id)}" data-mode="${m.id}" aria-label="${esc(s.name)}: ${m.label}" ${s[m.id] ? 'checked' : ''}>`,
+      ).join('')}</div>`,
+      head,
+    );
+    return `${back}<h1>Sensors</h1><span class="hint">Choose what can set off the alarm in each mode. A pet can set off movement sensors.</span>${cards}`;
   }
   const item = (href, title, d) =>
     `<a class="row" href="#${href}"><span class="ico">${icon(d, 22)}</span><span class="grow"><span class="title">${title}</span></span>${chevron}</a>`;
@@ -783,7 +803,7 @@ function settingsPage(r) {
       ${item('/settings/phones', 'Phone alerts', 'M6 16V11a6 6 0 0 1 12 0v5l2 2H4z M10 21h4')}</div>
     <div class="card">${item('/settings/people', 'People', 'M9 5a3 3 0 1 0 0 6 3 3 0 0 0 0-6z M3 20a6 6 0 0 1 12 0 M16 4a3 3 0 0 1 0 6 M21 20a6 6 0 0 0-4-5.6')}
       ${item('/settings/pins', 'PINs', 'M5 11h14v10H5z M8 11V7a4 4 0 0 1 8 0v4')}
-      ${item('/settings/sensors', 'Doors and windows', 'M5 3h10v18H5z M19 8v8')}</div>
+      ${item('/settings/sensors', 'Sensors', 'M5 3h10v18H5z M19 8v8')}</div>
     <div class="card">${item('/settings/apple-home', 'Apple Home', 'M7 3h10v18H7z M11 18h2')}</div>`;
 }
 
@@ -826,9 +846,9 @@ $app.addEventListener('keydown', (e) => {
 });
 
 $app.addEventListener('change', (e) => {
-  const { timing, watch, roleFor, speaker, phone, volume } = e.target.dataset;
+  const { timing, watch, mode, roleFor, speaker, phone, volume } = e.target.dataset;
   if (timing) saveSettings({ [timing === 'leaveSeconds' ? 'leave_seconds' : 'countdown_seconds']: Number(e.target.value) });
-  if (watch) setWatch(watch, e.target.checked);
+  if (watch) setWatch(watch, mode, e.target.checked);
   if (roleFor) changeRole(roleFor, e.target.value);
   if (speaker) setSpeaker(speaker, e.target.checked);
   if (phone) setPhone(phone, e.target.checked);
@@ -991,6 +1011,8 @@ select.inline { border: none; background: transparent; color: var(--accent); fon
 .hint { font-size: 13px; color: var(--faint); padding: 0 4px 4px; }
 .primary:disabled { background: #9CA3AF; }
 .primary.link { display: flex; align-items: center; justify-content: center; text-decoration: none; }
+.row.modes { justify-content: flex-end; min-height: 0; padding: 8px 16px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.row.modes span { width: 48px; text-align: center; }
 .switch { appearance: none; -webkit-appearance: none; flex-shrink: 0; width: 48px; height: 28px; margin: 0; border-radius: 14px; background: #D1D5DB; position: relative; cursor: pointer; transition: background .15s; }
 .switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 24px; height: 24px; border-radius: 12px; background: #fff; transition: left .15s; }
 .switch:checked { background: var(--accent); }

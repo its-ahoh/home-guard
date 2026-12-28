@@ -7,7 +7,9 @@ PANEL_URL = "home-guard"
 CONF_HOME_NAME = "home_name"
 CONF_LEAVE_SECONDS = "leave_seconds"
 CONF_COUNTDOWN_SECONDS = "countdown_seconds"
-CONF_SENSORS_OFF = "sensors_off"
+CONF_SENSORS_OFF = "sensors_off"  # in both modes; replaced by the next two
+CONF_SENSORS_HOME = "sensors_home"  # sensor: on or off, for those that differ from the default
+CONF_SENSORS_AWAY = "sensors_away"
 CONF_SPEAKERS_OFF = "speakers_off"
 CONF_SPEAKERS_ON = "speakers_on"
 CONF_PHONES_OFF = "phones_off"
@@ -28,6 +30,8 @@ DEFAULTS = {
     CONF_LEAVE_SECONDS: 60,
     CONF_COUNTDOWN_SECONDS: 30,
     CONF_SENSORS_OFF: [],
+    CONF_SENSORS_HOME: {},
+    CONF_SENSORS_AWAY: {},
     CONF_SPEAKERS_OFF: [],
     CONF_SPEAKERS_ON: [],
     CONF_PHONES_OFF: [],
@@ -41,5 +45,15 @@ DEFAULTS = {
 # Test plays the chime this much louder, so it isn't missed
 TEST_LOUDER = 15
 
-# What Home Assistant calls a door or window. ecobee contact sensors are "opening".
-DOOR_CLASSES = ["door", "window", "garage_door", "opening"]
+DOOR = "door"
+MOTION = "motion"
+OCCUPANCY = "occupancy"
+# Home Assistant's device classes. ecobee contact sensors are "opening".
+KINDS = {
+    "door": DOOR,
+    "window": DOOR,
+    "garage_door": DOOR,
+    "opening": DOOR,
+    "motion": MOTION,
+    "occupancy": OCCUPANCY,
+}

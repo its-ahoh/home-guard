@@ -1,4 +1,4 @@
-"""Connects the alarm to Home Assistant: its doors and windows, the speakers, and the saved state."""
+"""Connects the alarm to Home Assistant: its sensors, the speakers, and the saved state."""
 
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ from homeassistant.helpers.storage import Store
 
 from . import phones
 from .airplay import FoundSpeaker, Order, Player, SpeakerError, speakers_from
-from .alarm import ARMED, AWAY, COUNTDOWN, DISARMED, TRIGGERED, Alarm, AlarmError, Snapshot
+from .alarm import ARMED, AWAY, COUNTDOWN, DISARMED, HOME, TRIGGERED, Alarm, AlarmError, Snapshot
 from .const import (
     CONF_ALARM_SOUND,
     CONF_ALARM_VOLUME,
@@ -34,12 +34,15 @@ from .const import (
     CONF_COUNTDOWN_VOLUME,
     CONF_LEAVE_SECONDS,
     CONF_PHONES_OFF,
+    CONF_SENSORS_AWAY,
+    CONF_SENSORS_HOME,
     CONF_SENSORS_OFF,
     CONF_SPEAKERS_OFF,
     CONF_SPEAKERS_ON,
     DEFAULTS,
     DOMAIN,
-    DOOR_CLASSES,
+    DOOR,
+    KINDS,
     TEST_LOUDER,
 )
 from .people import SHARED, People, Refused
@@ -55,8 +58,12 @@ SEARCH_EVERY = timedelta(hours=1)
 type HomeGuardConfigEntry = ConfigEntry[Guard]
 
 
-def is_door(state: State) -> bool:
-    return state.domain == "binary_sensor" and state.attributes.get("device_class") in DOOR_CLASSES
+SENSOR_SETTINGS = {HOME: CONF_SENSORS_HOME, AWAY: CONF_SENSORS_AWAY}
+
+
+def kind_of(state: State) -> str | None:
+    """door, motion or occupancy; None for a sensor that Home Guard has no use for."""
+    return KINDS.get(state.attributes.get("device_class", "")) if state.domain == "binary_sensor" else None
 
 
 class Guard:
@@ -73,8 +80,9 @@ class Guard:
         self._store: Store[dict[str, Any]] = Store(hass, 1, DOMAIN, private=True)
         # Speakers seen before, so the siren doesn't have to wait for a search
         self.speakers: dict[str, FoundSpeaker] = {}
-        # Doors and windows, and whether each one responds. One that is gone stays here, as not responding.
+        # Whether each sensor responds. One that is gone stays here, as not responding.
         self.sensors: dict[str, bool] = {}
+        self.kinds: dict[str, str] = {}
 
     @property
     def settings(self) -> dict[str, Any]:
@@ -85,6 +93,7 @@ class Guard:
         self.alarm.snapshot = Snapshot.from_dict(saved.get("alarm", {}))
         self.speakers = {s["id"]: FoundSpeaker(**s) for s in saved.get("speakers", [])}
         self.sensors = dict.fromkeys(saved.get("sensors", []), False)
+        self.kinds = saved.get("kinds", {})
         self.people.roles = saved.get("roles", {})
         self.people.pins = saved.get("pins", [])
         self.history = await self._history_store.async_load() or []
@@ -155,6 +164,8 @@ class Guard:
         entry = {"at": time.time(), "event": event, **more}
         if sensor:
             entry["sensor"] = self.name_of(sensor)
+            if (kind := self.kind(sensor)) != DOOR:
+                entry["kind"] = kind
         self.history = [*self.history[1 - HISTORY_LENGTH :], entry]
         self._history_store.async_delay_save(lambda: self.history, 1)
         async_dispatcher_send(self.hass, SIGNAL_HISTORY, entry)
@@ -175,8 +186,11 @@ class Guard:
     async def _alert(self, event: str) -> None:
         s = self.alarm.snapshot
         incident = s.incident
-        door = self.name_of(s.tripped_by) if s.tripped_by else "A door or window"
-        message = phones.alarm_message(event, door, s.countdown_seconds, incident)
+        what = "A sensor went off"
+        if s.tripped_by:
+            did = "opened" if self.kind(s.tripped_by) == DOOR else "noticed movement"
+            what = f"{self.name_of(s.tripped_by)} {did}"
+        message = phones.alarm_message(event, what, s.countdown_seconds, incident)
         shared = {user.id for user, role in await self.people.list() if role == SHARED}
 
         def targets() -> dict[str, dict[str, Any]]:
@@ -197,13 +211,13 @@ class Guard:
     def change_settings(self, **changes: Any) -> None:
         self.hass.config_entries.async_update_entry(self.entry, options={**self.entry.options, **changes})
 
-    def set_watch(self, sensor: str, watch: bool) -> None:
+    def set_watch(self, sensor: str, mode: str, watch: bool) -> None:
         if sensor not in self.sensors:
             raise Refused("Unknown sensor")
         if self.alarm.snapshot.state != DISARMED:
             raise Refused("Disarm first")
-        off = [s for s in self.settings[CONF_SENSORS_OFF] if s != sensor]
-        self.change_settings(**{CONF_SENSORS_OFF: off if watch else [*off, sensor]})
+        key = SENSOR_SETTINGS[mode]
+        self.change_settings(**{key: {**self.settings[key], sensor: watch}})
 
     def set_speaker(self, id: str, on: bool) -> None:
         if not (speaker := self.speakers.get(id)):
@@ -222,12 +236,25 @@ class Guard:
         state = self.hass.states.get(sensor)
         return state.name if state else sensor
 
-    def watched(self) -> list[str]:
-        off = self.settings[CONF_SENSORS_OFF]
-        return sorted(s for s in self.sensors if s not in off)
+    def kind(self, sensor: str) -> str:
+        return self.kinds.get(sensor, DOOR)
+
+    def watched(self, mode: str) -> list[str]:
+        """Away takes every sensor. Home leaves out movement, as people and pets are in."""
+        settings = self.settings
+        chosen, off = settings[SENSOR_SETTINGS[mode]], settings[CONF_SENSORS_OFF]
+        return sorted(
+            s for s in self.sensors if chosen.get(s, s not in off and (mode == AWAY or self.kind(s) == DOOR))
+        )
+
+    def watched_now(self) -> list[str]:
+        """Those of the mode in use, or of any mode while disarmed."""
+        if mode := self.alarm.snapshot.mode:
+            return self.watched(mode)
+        return sorted({*self.watched(HOME), *self.watched(AWAY)})
 
     def not_responding(self) -> list[str]:
-        return [s for s in self.watched() if not self.sensors[s]]
+        return [s for s in self.watched_now() if not self.sensors[s]]
 
     def speakers_on(self) -> tuple[str, ...]:
         """HomePods are used unless switched off; other speakers only when switched on."""
@@ -275,7 +302,7 @@ class Guard:
 
         self.entry.async_create_background_task(self.hass, search(), "Home Guard speaker search")
 
-    # ---------- doors and windows ----------
+    # ---------- what the sensors say ----------
 
     @callback
     def _is_sensor_event(self, data: Any) -> bool:
@@ -291,20 +318,28 @@ class Guard:
 
         If it comes back open while armed, that starts the countdown.
         """
-        if id not in self.sensors and not (state and is_door(state)):
+        kind = kind_of(state) if state else None
+        if id not in self.sensors and not kind:
             return
         if (registered := er.async_get(self.hass).async_get(id)) and registered.platform == DOMAIN:
             return  # our own countdown looks like a door in Apple Home
         responds = state is not None and state.state in (STATE_ON, STATE_OFF)
-        if responds and not is_door(state):  # it became something else, such as a motion sensor
+        if responds and not kind:  # it became something else, such as a light sensor
             del self.sensors[id]
+            self.kinds.pop(id, None)
             self.alarm.forget_sensor(id)
             self._changed()
             return
         changed = self.sensors.get(id) != responds
         self.sensors[id] = responds
-        if responds and id not in self.settings[CONF_SENSORS_OFF]:
-            self.alarm.sensor_changed(id, state.state == STATE_ON)
+        if kind and self.kinds.get(id) != kind:
+            self.kinds[id] = kind
+            changed = True
+        if responds and (id in self.watched(HOME) or id in self.watched(AWAY)):
+            mode = self.alarm.snapshot.mode
+            self.alarm.sensor_changed(
+                id, state.state == STATE_ON, trips=bool(mode) and id in self.watched(mode), log=self.kind(id) == DOOR
+            )
         if changed:
             self._changed()
 
@@ -313,6 +348,7 @@ class Guard:
         """Drops sensors that were taken out of Home Assistant while it was off, once everything has started."""
         for id in [s for s in self.sensors if self.hass.states.get(s) is None]:
             del self.sensors[id]
+            self.kinds.pop(id, None)
             self.alarm.forget_sensor(id)
         for id in [*self.alarm.snapshot.open]:
             if id not in self.sensors:
@@ -335,10 +371,12 @@ class Guard:
         async_dispatcher_send(self.hass, SIGNAL_CHANGED)
 
     async def _settings_changed(self, _hass: HomeAssistant, _entry: ConfigEntry) -> None:
-        for id in self.settings[CONF_SENSORS_OFF]:
-            self.alarm.forget_sensor(id)
-        for id in self.watched():
-            self._read(id, self.hass.states.get(id))
+        used = {*self.watched(HOME), *self.watched(AWAY)}
+        for id in [*self.sensors]:
+            if id in used:
+                self._read(id, self.hass.states.get(id))
+            else:
+                self.alarm.forget_sensor(id)
         self._changed()
 
     async def _home_assistant_stops(self, _event: Event) -> None:
@@ -351,6 +389,7 @@ class Guard:
             "roles": self.people.roles,
             "pins": self.people.pins,
             "sensors": sorted(self.sensors),
+            "kinds": self.kinds,
             "speakers": [{"id": s.id, "name": s.name, "homepod": s.homepod} for s in self.speakers.values()],
         }
 
