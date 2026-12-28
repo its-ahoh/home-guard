@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field, fields
+import secrets
 from typing import Any
 
 from .const import MAX_SECONDS
@@ -45,6 +46,10 @@ class Snapshot:
     # Sensors that were open when arming; ignored until they close
     bypassed: list[str] = field(default_factory=list)
     changed_by: str | None = None
+    # When this state began
+    since: float = 0
+    # Names one countdown and its alarm, so that an old notification can't disarm later
+    incident: str | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -60,17 +65,19 @@ def clamp_seconds(seconds: float) -> int:
 
 
 class Alarm:
-    """Call `start` once, then arm, disarm and sensor_changed. `on_change` runs after every change."""
+    """Call `start` once, then arm, disarm and sensor_changed. `on_change` runs after every change, then `on_event` for the history."""
 
     def __init__(
         self,
         snapshot: Snapshot,
         on_change: Callable[[], None],
+        on_event: Callable[[str, str | None], None],
         now: Callable[[], float],
         call_later: Callable[[float, Callable[[], None]], Callable[[], None]],
     ) -> None:
         self.snapshot = snapshot
         self._on_change = on_change
+        self._on_event = on_event  # gets the event, and the sensor if there is one
         self._now = now
         self._call_later = call_later  # returns a function that cancels
         self._cancel_timer: Callable[[], None] | None = None
@@ -106,23 +113,22 @@ class Alarm:
             s.bypassed = list(s.open)
             s.tripped_by = None
             if leave:
-                s.state = LEAVING
+                self._enter(LEAVING)
                 s.ends_at = self._now() + leave
                 self._start_timer(leave)
             else:
-                s.state = ARMED
-                s.ends_at = None
-        self._on_change()
+                self._enter(ARMED)
+        self._changed(s.state)
 
     def disarm(self, by: str | None = None) -> None:
         """Whoever calls this has checked the person."""
-        self.stop()
         s = self.snapshot
-        s.state = DISARMED
-        s.mode = s.ends_at = s.tripped_by = None
+        self.stop()
+        self._enter(DISARMED)
+        s.mode = s.tripped_by = s.incident = None
         s.bypassed = []
         s.changed_by = by
-        self._on_change()
+        self._changed(DISARMED)
 
     def sensor_changed(self, sensor: str, is_open: bool) -> None:
         """A door or window opened or closed. Telling the same twice does nothing."""
@@ -131,18 +137,24 @@ class Alarm:
             return
         if not is_open:
             self.forget_sensor(sensor)
+            self._on_event("sensor_closed", sensor)
             return
         s.open = [*s.open, sensor]
         if s.state == ARMED and sensor not in s.bypassed:
             s.tripped_by = sensor
             s.changed_by = None
+            s.incident = secrets.token_hex(4)
             if s.countdown_seconds:
-                s.state = COUNTDOWN
+                self._enter(COUNTDOWN)
                 s.ends_at = self._now() + s.countdown_seconds
                 self._start_timer(s.countdown_seconds)
             else:
-                s.state = TRIGGERED
-        self._on_change()
+                self._enter(TRIGGERED)
+            self._on_change()
+            self._on_event("sensor_open", sensor)
+            self._on_event(s.state, sensor)
+            return
+        self._changed("sensor_open", sensor)
 
     def forget_sensor(self, sensor: str) -> None:
         """It closed, or it isn't watched any more."""
@@ -160,6 +172,15 @@ class Alarm:
     def _timer_ended(self) -> None:
         self._cancel_timer = None
         s = self.snapshot
-        s.state = ARMED if s.state == LEAVING else TRIGGERED
+        self._enter(ARMED if s.state == LEAVING else TRIGGERED)
+        self._changed(s.state, s.tripped_by)
+
+    def _enter(self, state: str) -> None:
+        s = self.snapshot
+        s.since = self._now()
+        s.state = state
         s.ends_at = None
+
+    def _changed(self, event: str, sensor: str | None = None) -> None:
         self._on_change()
+        self._on_event(event, sensor)

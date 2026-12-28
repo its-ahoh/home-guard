@@ -3,57 +3,7 @@
     "step": {
       "user": {
         "title": "Home Guard",
-        "description": "Home Guard watches every door and window in Home Assistant, and plays the siren on your HomePods. You can change this later in its settings."
-      }
-    }
-  },
-  "options": {
-    "step": {
-      "init": {
-        "title": "Home Guard settings",
-        "data": {
-          "leave_seconds": "Exit delay",
-          "countdown_seconds": "Entry countdown",
-          "sensors_off": "Doors and windows to ignore",
-          "speakers": "Speakers",
-          "countdown_sound": "Countdown chime",
-          "countdown_volume": "Chime volume",
-          "alarm_sound": "Siren",
-          "alarm_volume": "Siren volume"
-        },
-        "data_description": {
-          "leave_seconds": "Time to leave after arming Away. Home arms at once.",
-          "countdown_seconds": "Time to disarm after a door or window opens. 0 starts the siren at once."
-        }
-      }
-    },
-    "abort": {
-      "disarm_first": "Disarm first, then change the settings.",
-      "not_running": "Home Guard isn't running. Check the Home Assistant log."
-    }
-  },
-  "selector": {
-    "countdown_sound": {
-      "options": {
-        "bells": "Bells",
-        "marimba": "Marimba",
-        "harp": "Harp",
-        "ping": "Ping"
-      }
-    },
-    "alarm_sound": {
-      "options": {
-        "mixed": "Mixed",
-        "wail": "Wail",
-        "twotone": "Two-tone",
-        "beeps": "Beeps"
-      }
-    }
-  },
-  "entity": {
-    "button": {
-      "test_speakers": {
-        "name": "Test speakers"
+        "description": "Home Guard watches every door and window in Home Assistant, and plays the siren on your HomePods. Afterwards, open Home Guard in the sidebar."
       }
     }
   }

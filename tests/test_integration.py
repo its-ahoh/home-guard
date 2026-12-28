@@ -1,39 +1,14 @@
 from datetime import timedelta
-from unittest.mock import AsyncMock, patch
 
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
-from custom_components.home_guard.airplay import FoundSpeaker
 from custom_components.home_guard.const import DOMAIN
 from homeassistant.core import Context
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.util import dt as dt_util
 
-ALARM = "alarm_control_panel.home_guard"
-FRONT = "binary_sensor.front_door"
-
-
-def door(hass, state, id=FRONT, device_class="opening"):
-    hass.states.async_set(id, state, {"device_class": device_class, "friendly_name": id.split(".")[1]})
-
-
-@pytest.fixture
-def played():
-    with patch("custom_components.home_guard.guard.Player.set", AsyncMock()) as played:
-        yield lambda: played.call_args.args[0]
-
-
-@pytest.fixture
-async def entry(hass, played):
-    door(hass, "off")
-    entry = MockConfigEntry(domain=DOMAIN, options={"leave_seconds": 20, "countdown_seconds": 10})
-    entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
-    entry.runtime_data.speakers["pod"] = FoundSpeaker("pod", "Kitchen", True)
-    entry.runtime_data.speakers["tv"] = FoundSpeaker("tv", "TV", False)
-    return entry
+from .conftest import ALARM, FRONT, door
 
 
 async def call(hass, service, context=None):
@@ -139,50 +114,21 @@ async def test_a_removed_sensor_is_forgotten_at_the_next_start(hass, entry):
     hass.states.async_remove(FRONT)
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
-    attributes = hass.states.get(ALARM).attributes
-    assert (attributes["open"], attributes["watched"]) == ([], [])
+    assert hass.states.get(ALARM).attributes["open"] == []
+    assert entry.runtime_data.watched() == []
 
 
-async def test_settings(hass, entry, played):
+async def test_the_countdown_accessory_is_only_on_in_a_countdown(hass, entry):
+    countdown = "binary_sensor.home_guard_security_countdown"
+    assert hass.states.get(countdown).state == "off"
     await call(hass, "alarm_arm_home")
-    result = await hass.config_entries.options.async_init(entry.entry_id)
-    assert (result["type"], result["reason"]) == ("abort", "disarm_first")
-    await call(hass, "alarm_disarm")
-
-    result = await hass.config_entries.options.async_init(entry.entry_id)
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        {
-            "leave_seconds": 0,
-            "countdown_seconds": 0,
-            "sensors_off": [FRONT],
-            "speakers": ["tv"],
-            "countdown_sound": "harp",
-            "countdown_volume": 30,
-            "alarm_sound": "wail",
-            "alarm_volume": 60,
-        },
-    )
-    assert result["type"] == "create_entry"
-    await hass.async_block_till_done()
-
-    await call(hass, "alarm_arm_away")
-    assert state(hass) == "armed_away"
     door(hass, "on")
     await hass.async_block_till_done()
-    assert state(hass) == "armed_away"
-    door(hass, "on", "binary_sensor.window", "window")
-    await hass.async_block_till_done()
-    assert state(hass) == "triggered"
-    assert (played().speakers, played().sound, played().volume) == (("tv",), "alarm-wail", 60)
-
-
-async def test_the_test_button_says_when_there_is_no_speaker(hass, entry):
-    entry.runtime_data.speakers.clear()
-    with pytest.raises(HomeAssistantError, match="No speaker"):
-        await hass.services.async_call(
-            "button", "press", {"entity_id": "button.home_guard_test_speakers"}, blocking=True
-        )
+    assert hass.states.get(countdown).state == "on"
+    # It looks like a door in Apple Home, but it isn't one of ours
+    assert entry.runtime_data.watched() == [FRONT]
+    await wait(hass, 11)
+    assert hass.states.get(countdown).state == "off"
 
 
 async def test_a_search_asks_the_network_when_home_assistant_knows_nothing_yet(hass, entry, scan):

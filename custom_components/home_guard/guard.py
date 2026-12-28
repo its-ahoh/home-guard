@@ -14,14 +14,16 @@ from pyatv.interface import BaseConfig
 from homeassistant.components import zeroconf
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP, EVENT_STATE_CHANGED, STATE_OFF, STATE_ON
-from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, State, callback
+from homeassistant.core import CALLBACK_TYPE, CoreState, Event, HomeAssistant, State, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.storage import Store
 
-from .airplay import FoundSpeaker, Order, Player, speakers_from
-from .alarm import AWAY, COUNTDOWN, TRIGGERED, Alarm, Snapshot
+from . import phones
+from .airplay import FoundSpeaker, Order, Player, SpeakerError, speakers_from
+from .alarm import ARMED, AWAY, COUNTDOWN, DISARMED, TRIGGERED, Alarm, AlarmError, Snapshot
 from .const import (
     CONF_ALARM_SOUND,
     CONF_ALARM_VOLUME,
@@ -29,6 +31,7 @@ from .const import (
     CONF_COUNTDOWN_SOUND,
     CONF_COUNTDOWN_VOLUME,
     CONF_LEAVE_SECONDS,
+    CONF_PHONES_OFF,
     CONF_SENSORS_OFF,
     CONF_SPEAKERS_OFF,
     CONF_SPEAKERS_ON,
@@ -37,10 +40,14 @@ from .const import (
     DOOR_CLASSES,
     TEST_LOUDER,
 )
+from .people import SHARED, People, Refused
 
 _LOGGER = logging.getLogger(__name__)
 
 SIGNAL_CHANGED = f"{DOMAIN}_changed"
+SIGNAL_HISTORY = f"{DOMAIN}_history"
+SIGNAL_STOPPED = f"{DOMAIN}_stopped"
+HISTORY_LENGTH = 500
 SEARCH_EVERY = timedelta(hours=1)
 
 type HomeGuardConfigEntry = ConfigEntry[Guard]
@@ -56,7 +63,10 @@ class Guard:
     def __init__(self, hass: HomeAssistant, entry: HomeGuardConfigEntry) -> None:
         self.hass = hass
         self.entry = entry
-        self.alarm = Alarm(Snapshot(), self._changed, time.time, self._call_later)
+        self.alarm = Alarm(Snapshot(), self._changed, self._happened, time.time, self._call_later)
+        self.people = People(hass, self._changed)
+        self.history: list[dict[str, Any]] = []  # newest last
+        self._history_store: Store[list[dict[str, Any]]] = Store(hass, 1, f"{DOMAIN}.history", private=True)
         self.player = Player(self._scan)
         self._store: Store[dict[str, Any]] = Store(hass, 1, DOMAIN, private=True)
         # Speakers seen before, so the siren doesn't have to wait for a search
@@ -73,6 +83,11 @@ class Guard:
         self.alarm.snapshot = Snapshot.from_dict(saved.get("alarm", {}))
         self.speakers = {s["id"]: FoundSpeaker(**s) for s in saved.get("speakers", [])}
         self.sensors = dict.fromkeys(saved.get("sensors", []), False)
+        self.people.roles = saved.get("roles", {})
+        self.people.pins = saved.get("pins", [])
+        self.history = await self._history_store.async_load() or []
+        if self.history and self.hass.state is not CoreState.running:
+            self.log("restarted")
         self.alarm.start()
 
         on_unload = self.entry.async_on_unload
@@ -82,6 +97,7 @@ class Guard:
         on_unload(async_at_started(self.hass, self._forget_removed))
         on_unload(self.entry.add_update_listener(self._settings_changed))
         on_unload(self.hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, self._home_assistant_stops))
+        on_unload(self.hass.bus.async_listen("mobile_app_notification_action", self._notification_pressed))
         on_unload(async_track_time_interval(self.hass, self._search_later, SEARCH_EVERY, name="Home Guard speakers"))
         self._search_later()
         self._changed()
@@ -89,12 +105,116 @@ class Guard:
     async def stop(self) -> None:
         """Stops the sound, and remembers the state for the next start."""
         self.alarm.stop()
+        async_dispatcher_send(self.hass, SIGNAL_STOPPED)
         await self._store.async_save(self._to_save())
+        await self._history_store.async_save(self.history)
         await self.player.close()
 
-    def arm(self, mode: str, by: str | None) -> None:
-        leave = self.settings[CONF_LEAVE_SECONDS] if mode == AWAY else 0
-        self.alarm.arm(mode, leave, self.settings[CONF_COUNTDOWN_SECONDS], by)
+    # ---------- arming ----------
+
+    async def arm(self, mode: str, user_id: str | None) -> None:
+        """`user_id` None: the Home app or an automation."""
+        name, role = await self.people.find(user_id) if user_id else (None, None)
+        leave = self.settings[CONF_LEAVE_SECONDS]
+        if role == SHARED and self.alarm.snapshot.state == ARMED:
+            leave = 0  # time to leave would pause the alarm, and that needs a PIN
+        try:
+            self.alarm.arm(mode, leave, self.settings[CONF_COUNTDOWN_SECONDS], name)
+        except AlarmError as err:
+            raise Refused(str(err)) from err
+
+    async def disarm(self, user_id: str | None, pin: str | None = None) -> None:
+        name, role = await self.people.find(user_id) if user_id else (None, None)
+        if role == SHARED:
+            if not pin:
+                raise Refused("Enter your PIN", "pin_needed")
+            try:
+                name = await self.people.name_for_pin(pin)
+            except Refused as err:
+                if err.code == "wrong_pin":
+                    self.log("wrong_pin")
+                raise
+        self.alarm.disarm(name)
+
+    async def _notification_pressed(self, event: Event[Any]) -> None:
+        """Somebody pressed Disarm on a phone. An old notification does nothing."""
+        s, user_id = self.alarm.snapshot, event.context.user_id
+        if not user_id or not s.incident or event.data.get("action") != phones.DISARM_ACTION + s.incident:
+            return
+        try:
+            await self.disarm(user_id)
+        except Refused as err:
+            _LOGGER.warning("Not disarmed from a notification: %s", err)
+
+    # ---------- history and phones ----------
+
+    @callback
+    def log(self, event: str, sensor: str | None = None, **more: Any) -> None:
+        entry = {"at": time.time(), "event": event, **more}
+        if sensor:
+            entry["sensor"] = self.name_of(sensor)
+        self.history = [*self.history[1 - HISTORY_LENGTH :], entry]
+        self._history_store.async_delay_save(lambda: self.history, 1)
+        async_dispatcher_send(self.hass, SIGNAL_HISTORY, entry)
+
+    @callback
+    def _happened(self, event: str, sensor: str | None) -> None:
+        s = self.alarm.snapshot
+        more: dict[str, Any] = {}
+        if not event.startswith("sensor_"):
+            if s.mode:
+                more["mode"] = s.mode
+            if s.changed_by:
+                more["by"] = s.changed_by
+        self.log(event, sensor, **more)
+        if event in (COUNTDOWN, TRIGGERED):
+            self.hass.async_create_background_task(self._alert(event), "Home Guard phone alerts")
+
+    async def _alert(self, event: str) -> None:
+        s = self.alarm.snapshot
+        incident = s.incident
+        door = self.name_of(s.tripped_by) if s.tripped_by else "A door or window"
+        message = phones.alarm_message(event, door, s.countdown_seconds, incident)
+        shared = {user.id for user, role in await self.people.list() if role == SHARED}
+
+        def targets() -> dict[str, dict[str, Any]]:
+            return {
+                p.id: phones.without_button(message) if p.user_id in shared else message
+                for p in phones.phones(self.hass)
+                if p.id not in self.settings[CONF_PHONES_OFF]
+            }
+
+        def wanted() -> bool:
+            now = self.alarm.snapshot
+            return now.state == event and now.incident == incident
+
+        await phones.send_all(self.hass, targets, wanted)
+
+    # ---------- settings ----------
+
+    def change_settings(self, **changes: Any) -> None:
+        self.hass.config_entries.async_update_entry(self.entry, options={**self.entry.options, **changes})
+
+    def set_watch(self, sensor: str, watch: bool) -> None:
+        if sensor not in self.sensors:
+            raise Refused("Unknown sensor")
+        if self.alarm.snapshot.state != DISARMED:
+            raise Refused("Disarm first")
+        off = [s for s in self.settings[CONF_SENSORS_OFF] if s != sensor]
+        self.change_settings(**{CONF_SENSORS_OFF: off if watch else [*off, sensor]})
+
+    def set_speaker(self, id: str, on: bool) -> None:
+        if not (speaker := self.speakers.get(id)):
+            raise Refused("Unknown speaker")
+        key, listed = (CONF_SPEAKERS_OFF, not on) if speaker.homepod else (CONF_SPEAKERS_ON, on)
+        others = [s for s in self.settings[key] if s != id]
+        self.change_settings(**{key: [*others, id] if listed else others})
+
+    def set_phone(self, id: str, on: bool) -> None:
+        others = [p for p in self.settings[CONF_PHONES_OFF] if p != id]
+        self.change_settings(**{CONF_PHONES_OFF: others if on else [*others, id]})
+
+    # ---------- sensors and speakers ----------
 
     def name_of(self, sensor: str) -> str:
         state = self.hass.states.get(sensor)
@@ -112,17 +232,25 @@ class Guard:
         off, on = self.settings[CONF_SPEAKERS_OFF], self.settings[CONF_SPEAKERS_ON]
         return tuple(sorted(s.id for s in self.speakers.values() if (s.id not in off if s.homepod else s.id in on)))
 
-    async def test_speakers(self) -> None:
+    async def test_speaker(self, id: str) -> None:
         """Plays the chime once, a bit louder than in a countdown."""
+        if id not in self.speakers_on():
+            raise Refused("Switch the speaker on first")
         volume = min(100, self.settings[CONF_COUNTDOWN_VOLUME] + TEST_LOUDER)
-        await self.player.test(Order(self.speakers_on(), f"countdown-{self.settings[CONF_COUNTDOWN_SOUND]}", volume))
+        try:
+            await self.player.test(Order((id,), f"countdown-{self.settings[CONF_COUNTDOWN_SOUND]}", volume))
+        except SpeakerError as err:
+            raise Refused(str(err)) from err
 
-    async def search_speakers(self) -> None:
+    async def search_speakers(self) -> set[str]:
+        """Returns the ids of the ones that are there now."""
         found = await self._scan()
         self.player.found(found)
-        for speaker in speakers_from(found):
-            self.speakers[speaker.id] = speaker
-        self._changed()
+        speakers = {s.id: s for s in speakers_from(found)}
+        if speakers.items() - self.speakers.items():
+            self.speakers |= speakers
+            self._changed()
+        return set(speakers)
 
     async def _scan(self, **options: Any) -> list[BaseConfig]:
         """Home Assistant knows the network already, except just after its start. Then this asks the network itself."""
@@ -158,6 +286,8 @@ class Guard:
         """
         if id not in self.sensors and not (state and is_door(state)):
             return
+        if (registered := er.async_get(self.hass).async_get(id)) and registered.platform == DOMAIN:
+            return  # our own countdown looks like a door in Apple Home
         responds = state is not None and state.state in (STATE_ON, STATE_OFF)
         if responds and not is_door(state):  # it became something else, such as a motion sensor
             del self.sensors[id]
@@ -211,6 +341,8 @@ class Guard:
     def _to_save(self) -> dict[str, Any]:
         return {
             "alarm": self.alarm.snapshot.as_dict(),
+            "roles": self.people.roles,
+            "pins": self.people.pins,
             "sensors": sorted(self.sensors),
             "speakers": [{"id": s.id, "name": s.name, "homepod": s.homepod} for s in self.speakers.values()],
         }

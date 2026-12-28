@@ -1,15 +1,31 @@
 {
   "domain": "home_guard",
   "name": "Home Guard",
-  "codeowners": ["@its-ahoh"],
+  "after_dependencies": [
+    "homekit",
+    "mobile_app"
+  ],
+  "codeowners": [
+    "@its-ahoh"
+  ],
   "config_flow": true,
-  "dependencies": ["zeroconf"],
+  "dependencies": [
+    "http",
+    "panel_custom",
+    "websocket_api",
+    "zeroconf"
+  ],
   "documentation": "https://github.com/its-ahoh/home-guard",
   "integration_type": "service",
   "iot_class": "local_push",
   "issue_tracker": "https://github.com/its-ahoh/home-guard/issues",
-  "loggers": ["pyatv"],
-  "requirements": ["pyatv==0.18.0", "srptools>=1.0.1,<2"],
+  "loggers": [
+    "pyatv"
+  ],
+  "requirements": [
+    "pyatv==0.18.0",
+    "srptools>=1.0.1,<2"
+  ],
   "single_config_entry": true,
-  "version": "0.3.0"
+  "version": "0.4.0"
 }

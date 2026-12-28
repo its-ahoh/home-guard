@@ -3,57 +3,7 @@
     "step": {
       "user": {
         "title": "Home Guard",
-        "description": "Home Guard 会看着 Home Assistant 里的所有门窗，并用 HomePod 播放警报。之后可以在设置里修改。"
-      }
-    }
-  },
-  "options": {
-    "step": {
-      "init": {
-        "title": "Home Guard 设置",
-        "data": {
-          "leave_seconds": "离家延时",
-          "countdown_seconds": "进门倒计时",
-          "sensors_off": "不看的门窗",
-          "speakers": "音箱",
-          "countdown_sound": "倒计时提示音",
-          "countdown_volume": "提示音音量",
-          "alarm_sound": "警报声",
-          "alarm_volume": "警报音量"
-        },
-        "data_description": {
-          "leave_seconds": "外出布防后，留给你出门的时间。在家布防会马上生效。",
-          "countdown_seconds": "门窗打开后，留给你撤防的时间。0 表示马上响警报。"
-        }
-      }
-    },
-    "abort": {
-      "disarm_first": "请先撤防，再改设置。",
-      "not_running": "Home Guard 没有运行。请查看 Home Assistant 日志。"
-    }
-  },
-  "selector": {
-    "countdown_sound": {
-      "options": {
-        "bells": "铃铛",
-        "marimba": "马林巴",
-        "harp": "竖琴",
-        "ping": "叮"
-      }
-    },
-    "alarm_sound": {
-      "options": {
-        "mixed": "混合",
-        "wail": "长鸣",
-        "twotone": "双音",
-        "beeps": "哔哔"
-      }
-    }
-  },
-  "entity": {
-    "button": {
-      "test_speakers": {
-        "name": "测试音箱"
+        "description": "Home Guard 会看着 Home Assistant 里的所有门窗，并用 HomePod 播放警报。添加后，请在侧边栏打开 Home Guard。"
       }
     }
   }

@@ -26,7 +26,8 @@ class Clock:
 
 def make(clock=None, snapshot=None):
     clock = clock or Clock()
-    alarm = Alarm(snapshot or Snapshot(), lambda: None, lambda: clock.now, clock.call_later)
+    clock.events = []
+    alarm = Alarm(snapshot or Snapshot(), lambda: None, lambda *e: clock.events.append(e), lambda: clock.now, clock.call_later)
     alarm.start()
     return alarm, clock
 
@@ -165,3 +166,39 @@ def test_switching_to_away_without_time_to_leave_stays_armed():
     arm(alarm, "home")
     arm(alarm, "away", 0)
     assert (alarm.snapshot.state, alarm.snapshot.mode) == ("armed", "away")
+
+
+def test_the_history_gets_every_step():
+    alarm, clock = make()
+    arm(alarm, "away", 10)
+    clock.advance(10)
+    alarm.sensor_changed("front", True)
+    alarm.sensor_changed("front", True)
+    alarm.sensor_changed("front", False)
+    clock.advance(30)
+    alarm.disarm("Alex")
+    assert clock.events == [
+        ("leaving", None),
+        ("armed", None),
+        ("sensor_open", "front"),
+        ("countdown", "front"),
+        ("sensor_closed", "front"),
+        ("triggered", "front"),
+        ("disarmed", None),
+    ]
+
+
+def test_every_countdown_has_its_own_name():
+    alarm, clock = make()
+    seen = set()
+    for _ in range(2):
+        arm(alarm, "home")
+        assert alarm.snapshot.incident is None
+        alarm.sensor_changed("front", True)
+        incident = alarm.snapshot.incident
+        clock.advance(30)
+        assert (alarm.snapshot.state, alarm.snapshot.incident) == ("triggered", incident)
+        seen.add(incident)
+        alarm.disarm()
+        alarm.sensor_changed("front", False)
+    assert len(seen) == 2
