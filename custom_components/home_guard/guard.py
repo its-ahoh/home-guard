@@ -74,6 +74,7 @@ class Guard:
         self.entry = entry
         self.alarm = Alarm(Snapshot(), self._changed, self._happened, time.time, self._call_later)
         self.people = People(hass, self._changed)
+        self.page_version = ""
         self.history: list[dict[str, Any]] = []  # newest last
         self._history_store: Store[list[dict[str, Any]]] = Store(hass, 1, f"{DOMAIN}.history", private=True)
         self.player = Player(self._scan)

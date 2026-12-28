@@ -43,9 +43,9 @@ def _panel_version() -> str:
 
 async def async_setup_entry(hass: HomeAssistant, entry: HomeGuardConfigEntry) -> bool:
     entry.runtime_data = Guard(hass, entry)
+    version = entry.runtime_data.page_version = await hass.async_add_executor_job(_panel_version)
     await entry.runtime_data.start()
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-    version = await hass.async_add_executor_job(_panel_version)
     await panel_custom.async_register_panel(
         hass,
         frontend_url_path=PANEL_URL,

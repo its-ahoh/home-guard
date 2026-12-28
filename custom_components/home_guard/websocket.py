@@ -105,6 +105,7 @@ async def _state(guard: Guard, connection: Connection) -> dict[str, Any]:
         "homeName": settings[CONF_HOME_NAME],
         "me": {"id": user.id, "name": user.name, "role": role, "admin": user.is_admin},
         "serverTime": _ms(time.time()),
+        "pageVersion": guard.page_version,
     }
 
 

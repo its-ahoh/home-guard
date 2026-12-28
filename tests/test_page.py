@@ -350,3 +350,12 @@ async def test_apple_home_uses_a_bridge_that_takes_every_alarm(hass, entry, owne
 async def test_apple_home_makes_its_own_bridge_when_another_leaves_the_alarm_out(hass, entry, owner):
     MockConfigEntry(domain="homekit", data={"filter": {"include_domains": ["light"]}}).add_to_hass(hass)
     assert await owner.ask("apple_home") == {"state": "none"}
+
+
+async def test_an_open_page_can_tell_that_it_is_old(hass, entry, owner):
+    await owner.ws.send_json_auto_id({"type": "home_guard/subscribe"})
+    while (msg := await owner.ws.receive_json())["type"] != "event":
+        pass
+    version = msg["event"]["state"]["pageVersion"]
+    assert version
+    assert hass.data["frontend_panels"]["home-guard"].config["_panel_custom"]["module_url"].endswith(f"?v={version}")

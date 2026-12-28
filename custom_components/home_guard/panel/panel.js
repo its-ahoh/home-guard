@@ -134,7 +134,16 @@ let connection = null;
 let wanted = false; // this page is on screen
 let retry = null;
 
+/** After an update, a page that stayed open would misread the new answers. Tries once for each version. */
+function reloadIfOld(version) {
+  const mine = new URL(import.meta.url).searchParams.get('v');
+  if (!version || !mine || version === mine || sessionStorage.homeGuardReloaded === version) return;
+  sessionStorage.homeGuardReloaded = version;
+  location.reload();
+}
+
 function applyState(state) {
+  reloadIfOld(state.pageVersion);
   const before = app.snapshot?.state;
   app.clockOffset = state.serverTime - Date.now();
   app.lastUpdate = Date.now();
