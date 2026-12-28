@@ -827,7 +827,7 @@ function settingsPage(r) {
       (s, k) => `<button class="mark" role="switch" aria-checked="${s[mode]}" aria-label="${esc(s.name)}" data-watch="${esc(s.id)}" ${locked ? 'disabled' : ''}>${icon(k.icon, 24)}</button>`,
     );
     return `${back}<h1>Sensors</h1><div class="modes">${modes.join('')}</div>
-      ${locked ? '<div class="locked"><span>Locked while the alarm is on</span><button data-disarm>Disarm</button></div>' : `<span class="hint">Blue sets off the alarm in ${modeLabel(mode)}. Tap to change.</span>`}${rows}`;
+      ${locked ? '<div class="locked"><span>Changes are not allowed while armed</span><button data-disarm>Disarm</button></div>' : `<span class="hint">Blue sets off the alarm in ${modeLabel(mode)}. Tap to change.</span>`}${rows}`;
   }
   const item = (href, title, d) =>
     `<a class="row" href="#${href}"><span class="ico">${icon(d, 22)}</span><span class="grow"><span class="title">${title}</span></span>${chevron}</a>`;
