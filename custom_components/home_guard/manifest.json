@@ -5,6 +5,9 @@
     "homekit",
     "mobile_app"
   ],
+  "categories": [
+    "security_safety.alarm_systems"
+  ],
   "codeowners": [
     "@its-ahoh"
   ],
@@ -23,7 +26,7 @@
     "pyatv"
   ],
   "requirements": [
-    "pyatv==0.18.0",
+    "pyatv>=0.18.0",
     "srptools>=1.0.1,<2"
   ],
   "single_config_entry": true,
