@@ -17,7 +17,7 @@ from homeassistant.components import zeroconf
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP, EVENT_STATE_CHANGED, STATE_OFF, STATE_ON
 from homeassistant.core import CALLBACK_TYPE, CoreState, Event, HomeAssistant, State, callback
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.start import async_at_started
@@ -239,6 +239,13 @@ class Guard:
 
     def kind(self, sensor: str) -> str:
         return self.kinds.get(sensor, DOOR)
+
+    def place(self, sensor: str) -> tuple[str, str]:
+        """The device it is part of, as an id and a name. One device can have a door, a motion and an occupancy sensor."""
+        registered = er.async_get(self.hass).async_get(sensor)
+        device = dr.async_get(self.hass).async_get(registered.device_id) if registered and registered.device_id else None
+        name = device and (device.name_by_user or device.name)
+        return (device.id, name) if device and name else (sensor, self.name_of(sensor))
 
     def watched(self, mode: str) -> list[str]:
         """Away takes every sensor. Home leaves out movement, as people and pets are in."""

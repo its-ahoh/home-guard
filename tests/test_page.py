@@ -66,7 +66,7 @@ async def test_the_page_follows_every_change(hass, entry, owner):
     first = (await owner.ws.receive_json())["event"]["state"]
     assert (await owner.ws.receive_json())["success"]
     assert first["snapshot"]["state"] == "disarmed"
-    assert first["sensors"] == [{"id": FRONT, "name": "front_door", "kind": "door", "home": True, "away": True, "available": True}]
+    assert first["sensors"] == [{"id": FRONT, "name": "front_door", "kind": "door", "place": [FRONT, "front_door"], "home": True, "away": True, "available": True}]
     assert (first["me"]["name"], first["me"]["role"], first["homeName"]) == ("Alex", "owner", "")
     assert first["defaults"] == {"leaveSeconds": 20, "countdownSeconds": 10}
 

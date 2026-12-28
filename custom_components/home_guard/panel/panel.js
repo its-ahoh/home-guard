@@ -20,6 +20,7 @@ const app = {
   static: '/home_guard_static',
   snapshot: null,
   sensors: [],
+  sensorMode: 'away', // the one shown in the sensor settings
   defaults: null,
   homeName: '',
   me: null, // { id, name, role, admin }
@@ -56,9 +57,9 @@ const DOORS = 'door';
 const kindOf = (id) => app.sensors.find((s) => s.id === id)?.kind ?? DOORS;
 const did = (kind) => ((kind ?? DOORS) === DOORS ? 'opened' : 'noticed movement');
 const KINDS = [
-  { id: DOORS, label: 'Doors and windows' },
-  { id: 'motion', label: 'Movement' },
-  { id: 'occupancy', label: 'Somebody there' },
+  { id: DOORS, label: 'Door', icon: DOOR, on: 'M13 4h3a2 2 0 0 1 2 2v14 M2 20h3 M13 20h9 M10 12v.01 M13 4.56v16.16a1 1 0 0 1-1.24.97L5 20V5.56a2 2 0 0 1 1.52-1.94l4-1A2 2 0 0 1 13 4.56z' },
+  { id: 'motion', label: 'Movement', icon: 'M13 3a1 1 0 1 0 0 2 1 1 0 0 0 0-2z M7 21l3-4 M16 21l-2-4-3-3 1-6 M6 12l2-3 4-1 3 3 3 1' },
+  { id: 'occupancy', label: 'Somebody there', icon: PERSON },
 ];
 const sensorName = (id) => app.sensors.find((s) => s.id === id)?.name ?? id;
 const modeLabel = (m) => MODES.find((x) => x.id === m)?.label ?? '';
@@ -548,26 +549,51 @@ function keypad() {
   return `<div class="dots">${dots}</div><div class="pin-error">${esc(app.pinError)}</div><div class="keypad">${keys}</div>`;
 }
 
-/** One card for each kind of sensor, with `row` for each one. */
-function sensorCards(row, head = '') {
-  const cards = KINDS.map(({ id, label }) => {
-    const rows = app.sensors.filter((s) => s.kind === id).map(row);
-    return rows.length ? `<div class="section-label">${label}</div><div class="card">${head}${rows.join('')}</div>` : '';
-  });
-  return cards.join('') || '<div class="card"><div class="row"><span class="sub">No sensors yet</span></div></div>';
+/** One row for each place, with an icon for its door, movement and somebody there. `mark` draws an icon, `sub` the small text. */
+function sensorRows(mark, sub = () => '') {
+  const places = new Map();
+  for (const s of app.sensors) {
+    const [id, name] = s.place;
+    if (!places.has(id)) places.set(id, { name, sensors: [] });
+    places.get(id).sensors.push(s);
+  }
+  // A device with two doors gets a row for each sensor, or nobody could tell them apart
+  const rows = [...places.values()].flatMap((p) =>
+    new Set(p.sensors.map((s) => s.kind)).size === p.sensors.length ? [p] : p.sensors.map((s) => ({ name: s.name, sensors: [s] })),
+  );
+  if (!rows.length) return '<div class="card"><div class="row"><span class="sub">No sensors yet</span></div></div>';
+  const html = rows
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .map(({ name, sensors }) => {
+      const marks = KINDS.map((k) => {
+        const s = sensors.find((x) => x.kind === k.id);
+        return s ? mark(s, k) : '<span></span>';
+      });
+      const text = sub(sensors);
+      return `<div class="row"><span class="grow"><span class="title">${esc(name)}</span>${text ? `<span class="sub">${text}</span>` : ''}</span>
+        <span class="marks">${marks.join('')}</span></div>`;
+    });
+  const legend = KINDS.filter((k) => app.sensors.some((s) => s.kind === k.id)).map((k) => `<span>${icon(k.icon, 18)}${k.label}</span>`);
+  return `<div class="card">${html.join('')}</div><div class="legend">${legend.join('')}</div>`;
 }
 
 function sensorsPage() {
   const snap = app.snapshot;
-  return `${title('Sensors')}${sensorCards((s) => {
-    const open = snap.openSensors.includes(s.id);
-    const skipped = snap.bypassedSensors.includes(s.id) && snap.state !== 'disarmed' && s.kind === DOORS;
-    const [on, off] = s.kind === DOORS ? ['Open', 'Closed'] : ['Movement', 'Quiet'];
-    const [label, cls] = !s.home && !s.away ? ['Off', ''] : !s.available ? ['Not responding', 'warn'] : open ? [on, 'open'] : [off, ''];
-    const sub = skipped ? 'Skipped while armed' : s.home === s.away ? '' : `Only in ${s.home ? 'Home' : 'Away'}`;
-    return `<div class="row"><span class="grow"><span class="title">${esc(s.name)}</span>${sub ? `<span class="sub">${sub}</span>` : ''}</span>
-      <span class="pill ${cls}">${label}</span></div>`;
-  })}`;
+  const isOpen = (s) => snap.openSensors.includes(s.id);
+  const used = (s) => s.home || s.away;
+  const mark = (s, k) => {
+    const [cls, label] = !used(s) ? ['unused', 'not used'] : !s.available ? ['warn', 'not responding'] : isOpen(s) ? ['open', 'on'] : ['', 'off'];
+    return `<span class="mark ${cls}" role="img" aria-label="${k.label}: ${k.id === DOORS && used(s) && s.available ? (isOpen(s) ? 'open' : 'closed') : label}">${icon(cls === 'open' ? (k.on ?? k.icon) : k.icon, 24)}</span>`;
+  };
+  // Only what needs attention is written out
+  const sub = (sensors) => {
+    const door = sensors.find((s) => s.kind === DOORS && used(s));
+    if (sensors.some((s) => used(s) && !s.available)) return 'Not responding';
+    if (!door || !isOpen(door)) return '';
+    return snap.state !== 'disarmed' && snap.bypassedSensors.includes(door.id) ? 'Open, skipped while armed' : 'Open';
+  };
+  const edit = isOwner() ? `<a class="edit" href="#/settings/sensors" aria-label="Choose sensors">${icon(GEAR, 24)}</a>` : '';
+  return `<div class="title-bar">${title('Sensors')}${edit}</div>${sensorRows(mark, sub)}`;
 }
 
 const by = (e) => `By ${e.by ?? 'the Home app or an automation'}`;
@@ -794,14 +820,14 @@ function settingsPage(r) {
     return head;
   }
   if (r === '/settings/sensors') {
-    const head = `<div class="row modes">${MODES.map((m) => `<span>${m.label}</span>`).join('')}</div>`;
-    const cards = sensorCards(
-      (s) => `<div class="row"><span class="grow"><span class="title">${esc(s.name)}</span></span>${MODES.map(
-        (m) => `<input type="checkbox" class="switch" data-watch="${esc(s.id)}" data-mode="${m.id}" aria-label="${esc(s.name)}: ${m.label}" ${s[m.id] ? 'checked' : ''}>`,
-      ).join('')}</div>`,
-      head,
+    const mode = app.sensorMode;
+    const locked = app.snapshot.state !== 'disarmed';
+    const modes = MODES.map((m) => `<button data-sensor-mode="${m.id}" aria-pressed="${m.id === mode}">${icon(m.icon, 22)}${m.label}</button>`);
+    const rows = sensorRows(
+      (s, k) => `<button class="mark" role="switch" aria-checked="${s[mode]}" aria-label="${esc(s.name)}" data-watch="${esc(s.id)}" ${locked ? 'disabled' : ''}>${icon(k.icon, 24)}</button>`,
     );
-    return `${back}<h1>Sensors</h1><span class="hint">Choose what can set off the alarm in each mode. A pet can set off movement sensors.</span>${cards}`;
+    return `${back}<h1>Sensors</h1><div class="modes">${modes.join('')}</div>
+      <span class="hint">${locked ? 'Disarm first to change this.' : `Blue sets off the alarm in ${modeLabel(mode)}. Tap to change.`}</span>${rows}`;
   }
   const item = (href, title, d) =>
     `<a class="row" href="#${href}"><span class="ico">${icon(d, 22)}</span><span class="grow"><span class="title">${title}</span></span>${chevron}</a>`;
@@ -846,7 +872,10 @@ $app.addEventListener('click', (e) => {
   } else if (t.dataset.filter) {
     app.historyFilter = t.dataset.filter;
     render();
-  }
+  } else if (t.dataset.sensorMode) {
+    app.sensorMode = t.dataset.sensorMode;
+    render();
+  } else if (t.dataset.watch) setWatch(t.dataset.watch, app.sensorMode, t.getAttribute('aria-checked') !== 'true');
 });
 
 $app.addEventListener('keydown', (e) => {
@@ -855,9 +884,8 @@ $app.addEventListener('keydown', (e) => {
 });
 
 $app.addEventListener('change', (e) => {
-  const { timing, watch, mode, roleFor, speaker, phone, volume } = e.target.dataset;
+  const { timing, roleFor, speaker, phone, volume } = e.target.dataset;
   if (timing) saveSettings({ [timing === 'leaveSeconds' ? 'leave_seconds' : 'countdown_seconds']: Number(e.target.value) });
-  if (watch) setWatch(watch, mode, e.target.checked);
   if (roleFor) changeRole(roleFor, e.target.value);
   if (speaker) setSpeaker(speaker, e.target.checked);
   if (phone) setPhone(phone, e.target.checked);
@@ -1020,8 +1048,20 @@ select.inline { border: none; background: transparent; color: var(--accent); fon
 .hint { font-size: 13px; color: var(--faint); padding: 0 4px 4px; }
 .primary:disabled { background: #9CA3AF; }
 .primary.link { display: flex; align-items: center; justify-content: center; text-decoration: none; }
-.row.modes { justify-content: flex-end; min-height: 0; padding: 8px 16px; font-size: 13px; font-weight: 600; color: var(--muted); }
-.row.modes span { width: 48px; text-align: center; }
+.marks { display: grid; grid-template-columns: repeat(3, 44px); gap: 8px; flex-shrink: 0; }
+.mark { display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0; border: none; border-radius: 12px; background: var(--line-soft); color: var(--muted); }
+.mark.open { background: #FFEDD5; color: var(--count); }
+.mark.warn { background: var(--warn-bg); color: var(--warn-text); }
+.mark.unused { background: none; color: #C4C9D1; }
+button.mark { background: none; color: #9CA3AF; box-shadow: inset 0 0 0 1.5px #D1D5DB; }
+button.mark[aria-checked=true] { background: var(--accent); color: #fff; box-shadow: none; }
+button.mark:disabled { opacity: .5; cursor: default; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; padding: 0 4px; font-size: 13px; color: var(--faint); }
+.legend span { display: flex; align-items: center; gap: 6px; }
+.modes { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; border-radius: 14px; background: var(--line); }
+.modes button { display: flex; align-items: center; justify-content: center; gap: 8px; height: 44px; border: none; border-radius: 11px; background: none; color: var(--muted); font-weight: 600; }
+.modes button[aria-pressed=true] { background: var(--card); color: var(--accent); }
+.title-bar .edit { display: flex; margin-left: auto; padding: 10px; }
 .switch { appearance: none; -webkit-appearance: none; flex-shrink: 0; width: 48px; height: 28px; margin: 0; border-radius: 14px; background: #D1D5DB; position: relative; cursor: pointer; transition: background .15s; }
 .switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 24px; height: 24px; border-radius: 12px; background: #fff; transition: left .15s; }
 .switch:checked { background: var(--accent); }

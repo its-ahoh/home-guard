@@ -95,6 +95,7 @@ async def _state(guard: Guard, connection: Connection) -> dict[str, Any]:
                 "id": i,
                 "name": guard.name_of(i),
                 "kind": guard.kind(i),
+                "place": guard.place(i),
                 "home": i in home,
                 "away": i in away,
                 "available": guard.sensors.get(i, False),
