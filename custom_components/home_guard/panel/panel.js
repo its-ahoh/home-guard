@@ -412,8 +412,39 @@ async function loadSettings() {
 }
 
 // ---------- screens ----------
+// Drawing the page replaces its buttons. One replaced between pressing and letting go would never get its click,
+// so while something is pressed the drawing waits, but never for long.
+let pressed = null; // the timer that ends the wait
+let late = false; // there is something new to draw
+
+function release() {
+  clearTimeout(pressed);
+  pressed = null;
+  if (late) render();
+}
+
+function waitFor(ms) {
+  clearTimeout(pressed);
+  pressed = setTimeout(release, ms);
+}
+
+$app.addEventListener('pointerdown', () => waitFor(1500), true);
+for (const end of ['pointerup', 'pointercancel']) window.addEventListener(end, () => pressed && waitFor(100), true); // on a phone the click comes a little later
+$app.addEventListener(
+  'click',
+  () => {
+    if (!pressed) return;
+    clearTimeout(pressed);
+    pressed = null;
+    setTimeout(() => late && render()); // after the button has done its work
+  },
+  true,
+);
+
 /** Draws the page, keeping the place on it and the cursor in the field being typed in. */
 function render() {
+  late = Boolean(pressed);
+  if (late) return;
   const active = $app.getRootNode().activeElement;
   const draft = active?.type === 'text' ? active.dataset.draft : '';
   const cursor = draft ? active.selectionStart : 0;
