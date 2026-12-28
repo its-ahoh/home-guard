@@ -862,7 +862,7 @@ setInterval(() => {
 // ---------- the element Home Assistant puts on screen ----------
 const STYLE = `
 :host {
-  display: block; height: 100%;
+  display: block; height: 100vh; height: 100dvh;
   --bg: #F4F5F7; --card: #FFFFFF; --text: #111827; --muted: #4B5563; --faint: #6B7280;
   --line: #E5E7EB; --line-soft: #F3F4F6; --accent: #1D4ED8; --accent-soft: #EFF4FF;
   --ok: #15803D; --warn-bg: #FEF3C7; --warn-line: #F59E0B; --warn-text: #78350F;
@@ -879,7 +879,7 @@ a { color: var(--accent); }
 .hidden { display: none !important; }
 
 #app > .shell { display: flex; flex-direction: column; overflow: hidden; }
-.page { flex: 1; min-height: 0; overflow-y: auto; padding: 24px 20px 32px; display: flex; flex-direction: column; gap: 16px; max-width: 720px; width: 100%; margin: 0 auto; }
+.page { flex: 1; min-height: 0; overflow-y: auto; padding: calc(var(--safe-area-inset-top, 0px) + 24px) 20px 32px; display: flex; flex-direction: column; gap: 16px; max-width: 720px; width: 100%; margin: 0 auto; }
 h1 { margin: 0; font-size: 28px; font-weight: 700; }
 .title-bar { display: flex; align-items: center; gap: 8px; }
 .menu { display: flex; margin-left: -10px; padding: 10px; border: none; background: none; color: var(--text); }
@@ -930,7 +930,8 @@ select.inline { border: none; background: transparent; color: var(--accent); fon
 .time { font-size: 13px; color: var(--faint); white-space: nowrap; }
 
 /* Tab bar / sidebar */
-.tabs { order: 1; display: grid; grid-template-columns: repeat(4, 1fr); background: var(--card); border-top: 1px solid var(--line); padding: 8px 8px 8px; }
+.page > *, .full { flex-shrink: 0; }
+.tabs { order: 1; display: grid; grid-template-columns: repeat(4, 1fr); background: var(--card); border-top: 1px solid var(--line); padding: 8px 8px calc(var(--safe-area-inset-bottom, 0px) + 8px); }
 .tabs a { display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 11px; color: var(--muted); text-decoration: none; padding: 4px; }
 .tabs a.on { color: var(--accent); font-weight: 600; }
 @container (min-width: 900px) {
@@ -943,7 +944,7 @@ select.inline { border: none; background: transparent; color: var(--accent); fon
 }
 
 /* Full-screen countdown and alarm */
-.full { flex-grow: 1; width: 100%; padding: 32px 20px 24px; display: flex; flex-direction: column; gap: 22px; max-width: 520px; margin: 0 auto; }
+.full { flex-grow: 1; width: 100%; padding: calc(var(--safe-area-inset-top, 0px) + 32px) 20px calc(var(--safe-area-inset-bottom, 0px) + 24px); display: flex; flex-direction: column; gap: 22px; max-width: 520px; margin: 0 auto; }
 .full.countdown { color: var(--count-text); }
 .full .head { display: flex; justify-content: space-between; align-items: center; }
 .full .head h1 { font-size: 22px; }
@@ -975,7 +976,7 @@ select.inline { border: none; background: transparent; color: var(--accent); fon
 .pin-error { text-align: center; font-size: 14px; font-weight: 600; min-height: 20px; }
 
 /* Setup */
-.setup { padding: 72px 24px 48px; max-width: 480px; margin: 0 auto; min-height: 100%; display: flex; flex-direction: column; gap: 24px; }
+.setup { padding: calc(var(--safe-area-inset-top, 0px) + 72px) 24px 48px; max-width: 480px; margin: 0 auto; min-height: 100%; display: flex; flex-direction: column; gap: 24px; }
 .setup .top { display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; }
 .steps { margin: 0; padding: 20px; list-style: none; display: flex; flex-direction: column; gap: 16px; }
 .steps li { display: flex; gap: 12px; font-size: 15px; line-height: 1.4; }
@@ -1005,7 +1006,7 @@ select.inline { border: none; background: transparent; color: var(--accent); fon
 
 /* A panel that slides over the page to ask one thing */
 .sheet-back { position: absolute; inset: 0; z-index: 10; display: flex; align-items: flex-end; justify-content: center; background: rgb(17 24 39 / 45%); }
-.sheet { width: 100%; max-width: 480px; max-height: 85%; overflow-y: auto; padding: 24px 16px 12px; border-radius: 24px 24px 0 0; background: var(--bg); }
+.sheet { width: 100%; max-width: 480px; max-height: 85%; overflow-y: auto; padding: 24px 16px calc(var(--safe-area-inset-bottom, 0px) + 12px); border-radius: 24px 24px 0 0; background: var(--bg); }
 .sheet h2 { margin: 0 4px 14px; font-size: 20px; }
 .plain { height: 48px; border: none; background: none; color: var(--accent); font-size: 16px; }
 @container (min-width: 900px) {

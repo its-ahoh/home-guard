@@ -2,6 +2,8 @@
 
 from unittest.mock import AsyncMock, patch
 
+from pyatv.conf import AppleTV, ManualService
+from pyatv.const import Protocol
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry, async_mock_service
 
@@ -164,6 +166,16 @@ async def test_settings(hass, entry, owner, played):
     await hass.async_block_till_done()
     assert state(hass) == "triggered"
     assert (played().speakers, played().sound, played().volume) == (("tv",), "alarm-wail", 60)
+
+
+async def test_a_search_takes_what_both_ways_find(entry, owner, scan):
+    def device(id, name):
+        config = AppleTV("10.0.0.1", name)
+        config.add_service(ManualService(id, Protocol.RAOP, 7000, {}))
+        return config
+
+    scan.side_effect = [[device("a", "Attic")], [device("a", "Attic"), device("b", "Bath")]]
+    assert [s["name"] for s in await owner.ask("speakers")] == ["Attic", "Bath", "Kitchen"]
 
 
 async def test_speakers(entry, owner):

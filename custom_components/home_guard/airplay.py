@@ -34,6 +34,8 @@ RETRY_SECONDS = 1
 READ_SECONDS = 1.5
 SILENCE_SECONDS = 2
 RESTORE_SECONDS = 8
+# A HomePod can still tell the sound's volume some seconds after it got its own back
+SETTLE_SECONDS = 30
 TEST_SECONDS = 30
 # For a speaker that doesn't tell its volume
 NORMAL_PERCENT = 35
@@ -62,12 +64,18 @@ class SpeakerError(Exception):
     """A test that failed, with a message for the person."""
 
 
+def speaker_id(config: BaseConfig) -> str | None:
+    """The id of RAOP, which every speaker here has. `config.identifier` depends on which services answered the search."""
+    raop = config.get_service(Protocol.RAOP)
+    return raop.identifier if raop else None
+
+
 def speakers_from(found: Iterable[BaseConfig]) -> list[FoundSpeaker]:
     """Leaves out Macs, and TVs that can't play a sound file (no RAOP)."""
     speakers = [
-        FoundSpeaker(c.identifier, c.name, c.device_info.model_str.startswith("HomePod"))
+        FoundSpeaker(id, c.name, c.device_info.model_str.startswith("HomePod"))
         for c in found
-        if c.identifier and c.get_service(Protocol.RAOP) and c.device_info.operating_system != OperatingSystem.MacOS
+        if (id := speaker_id(c)) and c.device_info.operating_system != OperatingSystem.MacOS
     ]
     return sorted(speakers, key=lambda s: s.name)
 
@@ -151,6 +159,7 @@ class Speaker:
                         await client.initialize(raop.core.service.properties)
                         await client.set_volume(volume)
                         self.changed = False
+                        _LOGGER.debug("Speaker %s has its volume back: %s dB", self.id, volume)
                     finally:
                         await raop.playback_manager.teardown()
                 finally:
@@ -182,12 +191,13 @@ class Player:
         self._all_read = asyncio.Event()
         self._level: float | None = None  # decibels set by us
         self._first: float | None = None  # the first volume that was read
+        self._restored_at = -float(SETTLE_SECONDS)
 
     def found(self, configs: Iterable[BaseConfig]) -> None:
         """Remembers where speakers are, so that a sound doesn't have to wait for a search."""
         for config in configs:
-            if config.identifier:
-                self._speaker(config.identifier).config = config
+            if id := speaker_id(config):
+                self._speaker(id).config = config
 
     def _speaker(self, id: str) -> Speaker:
         if id not in self._speakers:
@@ -237,7 +247,8 @@ class Player:
             self._restoring.cancel()
             await asyncio.wait([self._restoring], timeout=SILENCE_SECONDS)
         await self._silence()
-        if not any(s.changed for s in self._speakers.values()):
+        settled = asyncio.get_running_loop().time() - self._restored_at >= SETTLE_SECONDS
+        if settled and not any(s.changed for s in self._speakers.values()):
             self._level = self._first = None
             for speaker in self._speakers.values():
                 speaker.before = None
@@ -276,8 +287,10 @@ class Player:
         except Exception as err:  # noqa: BLE001
             _LOGGER.debug("Speaker %s does not tell its volume: %s", speaker.id, reason(err))
             volume = None
+        _LOGGER.debug("Speaker %s is at %s dB", speaker.id, volume)
         if volume is not None and self._level is not None and abs(volume - self._level) < 0.1:
-            volume = self._first  # a late one of a stereo pair: this is the sound's volume, not its own
+            # This is the sound's volume, not its own: a late one of a stereo pair, or a new alarm just after another
+            volume = self._first if speaker.before is None else speaker.before
         if volume is not None:
             speaker.before = volume
             if self._first is None:
@@ -310,6 +323,7 @@ class Player:
             await asyncio.wait_for(asyncio.gather(*restoring), RESTORE_SECONDS)
         except TimeoutError:
             _LOGGER.warning("Could not put the volume of the speakers back")
+        self._restored_at = asyncio.get_running_loop().time()
 
 
 def reason(err: BaseException) -> str:

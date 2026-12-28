@@ -39,22 +39,35 @@ Home app or a HomePod. Don't rely on it as your only alarm.
 
 ## Home Assistant integration (new, in progress)
 
-Home Guard is becoming a Home Assistant integration, so that it needs no Docker container of its own. This first version
-has the sensors, arming, countdowns and the HomePod siren. PINs, roles, phone alerts and Home Guard's own screens are
-still only in the core.
+Home Guard is becoming a Home Assistant integration, so that it needs no Docker container of its own. It does what the
+core does, on a page of its own in Home Assistant.
 
 1. Copy `custom_components/home_guard` into the `custom_components` folder next to Home Assistant's
    `configuration.yaml`, and restart Home Assistant. It needs version 2026.10 or newer.
 2. Settings > Devices & services > Add integration > Home Guard.
-3. Press **Test speakers** on its device page. The gear there has the times, sounds, speakers and doors to ignore.
+3. Open **Home Guard** in the sidebar and name your home. Under Settings, test the speakers and phones, and set up
+   Apple Home.
 
-Everybody with an account in this Home Assistant can disarm, without a PIN. When both this and the core run, arm only
-one of them.
+People sign in with their Home Assistant account. Each account has a role, checked for everything it does:
+
+| Role | Can |
+| --- | --- |
+| Owner | Everything. Administrators of Home Assistant start as owners. |
+| Member | Arm, and disarm with one tap |
+| Shared screen | Arm, and disarm with a PIN. For a tablet on the wall, with an account of its own. |
+
+- An administrator of Home Assistant can change everything there, whatever the role. Use normal accounts for members and
+  shared screens.
+- Phone alerts go to phones with the Home Assistant app. They name the door and have a Disarm button. Away from home, the
+  page and that button need remote access to Home Assistant.
+- The Home app and automations of Home Assistant arm and disarm without a PIN.
+- When both this and the core run, arm only one of them, and switch off Security Countdown under Doors and windows in the
+  core.
 
 To run its tests, with Python 3.14.2 or newer:
 
 ```bash
-pip install pytest-homeassistant-custom-component pyatv==0.18.0 "srptools<2"
+pip install pytest-homeassistant-custom-component pyatv==0.18.0 "srptools<2" home-assistant-frontend
 pytest
 ```
 

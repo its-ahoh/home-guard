@@ -1,6 +1,9 @@
 import asyncio
 from unittest.mock import AsyncMock, Mock
 
+from pyatv.conf import AppleTV, ManualService
+from pyatv.const import DeviceModel, OperatingSystem, Protocol
+from pyatv.interface import DeviceInfo
 import pytest
 
 from custom_components.home_guard import airplay
@@ -83,6 +86,25 @@ async def test_a_siren_during_the_restore_is_not_turned_down(room):
     assert room.level == -20.0
 
 
+async def test_a_new_alarm_just_after_another_keeps_the_own_volume(room):
+    player = Player(None, room.speaker)
+    await player.set(SIREN)
+    await until(lambda: len(room.playing) == 2)
+    await player.close()
+    room.level = decibels(100)  # what a HomePod still tells for some seconds
+    await player.set(SIREN)
+    await until(lambda: len(room.playing) == 2)
+    await player.close()
+    assert room.level == -20.0
+
+    # Somebody changed it in between
+    room.level = -12.0
+    await player.set(SIREN)
+    await until(lambda: len(room.playing) == 2)
+    await player.close()
+    assert room.level == -12.0
+
+
 async def test_the_last_order_wins(room):
     player = Player(None, room.speaker)
     await asyncio.gather(player.set(CHIME), player.set(SIREN), player.set(None))
@@ -157,3 +179,18 @@ async def test_the_volume_comes_back_when_the_speaker_has_a_new_address(monkeypa
     with pytest.raises(TimeoutError):
         await asyncio.wait_for(speaker.restore(-20), 0.8)
     assert scan.await_count == 2
+
+
+def test_a_speaker_keeps_its_id_whichever_services_answer():
+    def device(*protocols, model=DeviceModel.HomePodMini, os=OperatingSystem.TvOS):
+        config = AppleTV("10.0.0.1", "Kitchen", device_info=DeviceInfo({DeviceInfo.MODEL: model, DeviceInfo.OPERATING_SYSTEM: os}))
+        for protocol in protocols:
+            id = "AABBCCDDEEFF" if protocol is Protocol.RAOP else "AA:BB:CC:DD:EE:FF"
+            config.add_service(ManualService(id, protocol, 7000, {}))
+        return config
+
+    pod = [airplay.FoundSpeaker("AABBCCDDEEFF", "Kitchen", True)]
+    assert airplay.speakers_from([device(Protocol.AirPlay, Protocol.RAOP)]) == pod
+    assert airplay.speakers_from([device(Protocol.RAOP)]) == pod
+    assert airplay.speakers_from([device(Protocol.AirPlay)]) == []
+    assert airplay.speakers_from([device(Protocol.RAOP, os=OperatingSystem.MacOS)]) == []

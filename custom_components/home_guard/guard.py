@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import timedelta
 import logging
 import time
@@ -244,9 +246,14 @@ class Guard:
 
     async def search_speakers(self) -> set[str]:
         """Returns the ids of the ones that are there now."""
-        found = await self._scan()
+        # Both ways at once: just after a start, Home Assistant may know only some of the speakers
+        aiozc = await zeroconf.async_get_async_instance(self.hass)
+        known, heard = await asyncio.gather(pyatv.scan(self.hass.loop, aiozc=aiozc), pyatv.scan(self.hass.loop))
+        found = [*known, *heard]
         self.player.found(found)
-        speakers = {s.id: s for s in speakers_from(found)}
+        # A search doesn't always hear what kind of speaker it is, so a HomePod stays a HomePod
+        homepods = {s.id for s in self.speakers.values() if s.homepod}
+        speakers = {s.id: replace(s, homepod=s.homepod or s.id in homepods) for s in speakers_from(found)}
         if speakers.items() - self.speakers.items():
             self.speakers |= speakers
             self._changed()
