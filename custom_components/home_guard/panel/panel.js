@@ -999,7 +999,7 @@ h1 { margin: 0; font-size: 28px; font-weight: 700; }
 .row:first-child { border-top: none; }
 .row .title { font-size: 16px; }
 .row .sub { font-size: 13px; color: var(--faint); }
-.row .grow { flex-grow: 1; display: flex; flex-direction: column; gap: 2px; }
+.row .grow { flex-grow: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
 .row .value { font-size: 15px; color: var(--faint); }
 .chev { color: #9CA3AF; }
 .ico { display: flex; flex-shrink: 0; color: var(--muted); }

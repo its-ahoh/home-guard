@@ -13,6 +13,14 @@ flowchart LR
   C --> P["HomePods<br/>chime and siren"]
 ```
 
+<p>
+  <img src="docs/armed.png" width="19%" alt="Armed, with buttons for Disarm, Home and Away">
+  <img src="docs/countdown.png" width="19%" alt="A door opened: 25 seconds until the alarm">
+  <img src="docs/sensors.png" width="19%" alt="Doors, movement and people for each room">
+  <img src="docs/choose-sensors.png" width="19%" alt="Choosing the sensors for Home and Away">
+  <img src="docs/sounds.png" width="19%" alt="Choosing the countdown chime">
+</p>
+
 ## What it does
 
 - **Arm** as Home or Away, from the web app, the Home app or Siri. Both watch every door and
