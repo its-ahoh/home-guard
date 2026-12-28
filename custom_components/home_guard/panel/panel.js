@@ -135,10 +135,11 @@ let connection = null;
 let wanted = false; // this page is on screen
 let retry = null;
 
+const myVersion = new URL(import.meta.url).searchParams.get('v');
+
 /** After an update, a page that stayed open would misread the new answers. Tries once for each version. */
 function reloadIfOld(version) {
-  const mine = new URL(import.meta.url).searchParams.get('v');
-  if (!version || !mine || version === mine || sessionStorage.homeGuardReloaded === version) return;
+  if (!version || !myVersion || version === myVersion || sessionStorage.homeGuardReloaded === version) return;
   sessionStorage.homeGuardReloaded = version;
   location.reload();
 }
@@ -246,7 +247,7 @@ const preview = new Audio();
 
 /** Plays a sound once on this phone, and uses it from now on. */
 function chooseSound(sound, id) {
-  preview.src = `${app.static}/sounds/${sound}-${id}.wav`;
+  preview.src = `${app.static}/sounds/${sound}-${id}.wav?v=${myVersion}`; // browsers keep sounds
   preview.play().catch(() => {}); // stopped by the next tap
   if (app.settings.sounds[sound] !== id) saveSettings({ [`${sound}_sound`]: id });
 }
