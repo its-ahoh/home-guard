@@ -22,6 +22,11 @@ jobs:
     permissions:
       contents: read
       packages: write
+    env:
+      # The build's own report has the email address of whoever pushed. Logs and artifacts of a public repository are public.
+      BUILDX_METADATA_PROVENANCE: disabled
+      DOCKER_BUILD_SUMMARY: false
+      DOCKER_BUILD_RECORD_UPLOAD: false
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -40,6 +45,7 @@ jobs:
           context: core
           load: true
           tags: home-guard:check
+          provenance: false
           cache-from: type=gha
       - name: Start it and open the web app
         run: |
