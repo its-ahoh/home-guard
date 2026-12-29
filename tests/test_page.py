@@ -95,6 +95,7 @@ async def test_members_arm_and_disarm_but_change_nothing(hass, entry, owner, ope
         "sensor": {"item": FRONT, "mode": "home", "on": False},
         "speakers": {},
         "speaker": {"item": "pod", "on": False},
+        "speaker/volume": {"item": "pod", "volume": 40},
         "speaker/test": {"item": "pod"},
         "phones": {},
         "phone": {"item": "x", "on": False},
@@ -299,57 +300,59 @@ async def test_a_test_message(hass, entry, owner):
 
 
 async def test_apple_home_gets_only_home_guard(hass, entry, owner):
-    assert await owner.ask("apple_home") == {"state": "none"}
+    assert await owner.ask("apple_home") == {"bridge": None}
 
-    async def make(domain, *, context, data):
+    async def add(domain, context, data):
         assert (domain, context["source"]) == ("homekit", "import")
-        MockConfigEntry(domain="homekit", data=data).add_to_hass(hass)
+        MockConfigEntry(domain="homekit", title="Home Guard:21070", data=data).add_to_hass(hass)
         return {"type": "create_entry"}
 
-    with patch.object(hass.config_entries.flow, "async_init", side_effect=make) as made:
-        assert await owner.ask("apple_home/setup") == {"state": "starting"}
-        assert await owner.ask("apple_home/setup") == {"state": "starting"}
-    made.assert_called_once()
-    assert made.call_args.kwargs["data"]["filter"]["include_entities"] == [
-        ALARM,
-        "binary_sensor.home_guard_security_countdown",
-    ]
+    with patch.object(hass.config_entries.flow, "async_init", AsyncMock(side_effect=add)) as init:
+        for _ in range(2):
+            assert await owner.ask("apple_home/setup") == {"bridge": "Home Guard:21070"}
+    assert init.await_count == 1
+    chosen = init.call_args.kwargs["data"]["filter"]
+    assert chosen["include_domains"] == []
+    assert chosen["include_entities"] == [ALARM, "binary_sensor.home_guard_security_countdown"]
 
 
-async def test_apple_home_uses_a_bridge_that_takes_every_alarm(hass, entry, owner):
+async def test_apple_home_leaves_a_bridge_that_takes_every_alarm_alone(hass, entry, owner):
     bridge = MockConfigEntry(
         domain="homekit",
         title="My Bridge",
-        data={"name": "My Bridge", "port": 1},
-        options={"filter": {"include_domains": ["alarm_control_panel"]}},
+        data={"filter": {"include_domains": ["alarm_control_panel"]}},
     )
     bridge.add_to_hass(hass)
-    assert await owner.ask("apple_home") == {"state": "starting"}
-
-    accessories = {1: SimpleNamespace(entity_id="binary_sensor.front_door")}
-    driver = SimpleNamespace(state=SimpleNamespace(paired=True))
-    homekit = SimpleNamespace(driver=driver, status=1, bridge=SimpleNamespace(accessories=accessories))
-    bridge.runtime_data = SimpleNamespace(homekit=homekit, pairing_qr=None)
-    # It started before Home Guard was there
-    assert await owner.ask("apple_home") == {"state": "none", "bridge": "My Bridge"}
-
-    async def reload(entry_id):
-        assert entry_id == bridge.entry_id
-        accessories[2] = SimpleNamespace(entity_id=ALARM)
-
+    # Its insides belong to HomeKit: the code must not come along
+    bridge.runtime_data = SimpleNamespace(pairing_qr=b"secret")
     with (
-        patch.object(hass.config_entries, "async_reload", side_effect=reload) as reloaded,
-        patch.object(hass.config_entries.flow, "async_init") as made,
+        patch.object(hass.config_entries, "async_reload", AsyncMock()) as reload,
+        patch.object(hass.config_entries.flow, "async_init", AsyncMock()) as init,
     ):
-        assert await owner.ask("apple_home/setup") == {"state": "paired"}
-        assert await owner.ask("apple_home/setup") == {"state": "paired"}
-    reloaded.assert_called_once()
-    made.assert_not_called()
+        assert await owner.ask("apple_home") == {"bridge": "My Bridge"}
+        assert await owner.ask("apple_home/setup") == {"bridge": "My Bridge"}
+    assert not reload.called and not init.called
 
 
 async def test_apple_home_makes_its_own_bridge_when_another_leaves_the_alarm_out(hass, entry, owner):
     MockConfigEntry(domain="homekit", data={"filter": {"include_domains": ["light"]}}).add_to_hass(hass)
-    assert await owner.ask("apple_home") == {"state": "none"}
+    assert await owner.ask("apple_home") == {"bridge": None}
+
+
+async def test_the_owner_sets_the_volume_of_a_speaker_that_does_not_tell_it(hass, entry, owner):
+    guard = entry.runtime_data
+    with (
+        patch.object(guard, "search_speakers", AsyncMock(return_value={"pod", "tv"})),
+        patch.object(guard.player, "tells_volume", AsyncMock(return_value=False)),
+    ):
+        assert await owner.ask("speaker/volume", item="pod", volume=40) is None
+        views = {s["id"]: (s["tellsVolume"], s["normalVolume"]) for s in await owner.ask("speakers")}
+    assert views == {"pod": (False, 40), "tv": (None, None)}  # the TV is off
+    assert guard._normal_volume("pod") == 40
+    assert await owner.ask("speaker/volume", item="pod", volume=None) is None
+    assert guard._normal_volume("pod") is None
+    assert await owner.ask("speaker/volume", item="nope", volume=40) != 40
+    assert await owner.ask("speaker/volume", item="pod", volume=0) == "invalid_format"
 
 
 async def test_an_open_page_can_tell_that_it_is_old(hass, entry, owner):

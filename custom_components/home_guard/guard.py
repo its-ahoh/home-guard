@@ -24,7 +24,7 @@ from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.storage import Store
 
 from . import phones
-from .airplay import FoundSpeaker, Order, Player, SpeakerError, speakers_from
+from .airplay import FoundSpeaker, Order, Player, SpeakerError, Volumes, speakers_from
 from .alarm import ARMED, AWAY, COUNTDOWN, DISARMED, HOME, TRIGGERED, Alarm, AlarmError, Snapshot
 from .const import (
     CONF_ALARM_SOUND,
@@ -39,6 +39,7 @@ from .const import (
     CONF_SENSORS_OFF,
     CONF_SPEAKERS_OFF,
     CONF_SPEAKERS_ON,
+    CONF_SPEAKER_VOLUMES,
     DEFAULTS,
     DOMAIN,
     DOOR,
@@ -77,7 +78,9 @@ class Guard:
         self.page_version = ""
         self.history: list[dict[str, Any]] = []  # newest last
         self._history_store: Store[list[dict[str, Any]]] = Store(hass, 1, f"{DOMAIN}.history", private=True)
-        self.player = Player(self._scan)
+        # A file of its own: it is written just before a speaker gets another volume
+        self._volumes: Store[Volumes] = Store(hass, 1, f"{DOMAIN}.volumes", private=True)
+        self.player = Player(self._scan, self._volumes.async_save, self._normal_volume)
         self._store: Store[dict[str, Any]] = Store(hass, 1, DOMAIN, private=True)
         # Speakers seen before, so the siren doesn't have to wait for a search
         self.speakers: dict[str, FoundSpeaker] = {}
@@ -100,6 +103,7 @@ class Guard:
         self.history = await self._history_store.async_load() or []
         if self.history and self.hass.state is not CoreState.running:
             self.log("restarted")
+        self.player.recover(await self._volumes.async_load() or {})
         self.alarm.start()
 
         on_unload = self.entry.async_on_unload
@@ -227,6 +231,16 @@ class Guard:
         others = [s for s in self.settings[key] if s != id]
         self.change_settings(**{key: [*others, id] if listed else others})
 
+    def set_speaker_volume(self, id: str, volume: int | None) -> None:
+        """The normal volume of a speaker that doesn't tell it. None: leave it as the sound left it."""
+        if id not in self.speakers:
+            raise Refused("Unknown speaker")
+        others = {s: v for s, v in self.settings[CONF_SPEAKER_VOLUMES].items() if s != id}
+        self.change_settings(**{CONF_SPEAKER_VOLUMES: others if volume is None else {**others, id: volume}})
+
+    def _normal_volume(self, id: str) -> int | None:
+        return self.settings[CONF_SPEAKER_VOLUMES].get(id)
+
     def set_phone(self, id: str, on: bool) -> None:
         others = [p for p in self.settings[CONF_PHONES_OFF] if p != id]
         self.change_settings(**{CONF_PHONES_OFF: others if on else [*others, id]})
@@ -307,6 +321,7 @@ class Guard:
                 await self.search_speakers()
             except Exception:
                 _LOGGER.exception("Could not search for speakers")
+            await self.player.restore_rest()
 
         self.entry.async_create_background_task(self.hass, search(), "Home Guard speaker search")
 

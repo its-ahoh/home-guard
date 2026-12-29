@@ -68,5 +68,5 @@ async def async_unload_entry(hass: HomeAssistant, entry: HomeGuardConfigEntry) -
 
 async def async_remove_entry(hass: HomeAssistant, entry: HomeGuardConfigEntry) -> None:
     """Forgets everything when Home Guard is taken out of Home Assistant."""
-    for key in (DOMAIN, f"{DOMAIN}.history"):
+    for key in (DOMAIN, f"{DOMAIN}.history", f"{DOMAIN}.volumes"):
         await Store(hass, 1, key).async_remove()

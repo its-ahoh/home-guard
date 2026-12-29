@@ -21,6 +21,8 @@ cloud service or a subscription.
 - **Disarm** with one tap on your own phone, or with a PIN on a shared screen such as a wall tablet.
 - **Choose the sensors** for Home and for Away. Movement and occupancy sensors, and cameras that report movement, only
   count in Away unless you choose otherwise.
+- **Speakers keep their own volume.** It is saved before a sound plays and put back afterwards, also when Home Assistant
+  stopped in between. For a speaker that doesn't tell its volume, you can choose the volume it gets afterwards.
 - **Phone alerts** that name the door and have a Disarm button.
 
 **Status:** early version. Don't rely on it as your only alarm.
@@ -43,7 +45,7 @@ cloud service or a subscription.
 2. Choose **Install**. Restart Home Assistant if it asks for it.
 3. Settings > Devices & services > Add integration > **Home Guard**.
 4. Open **Home Guard** in the sidebar and name your home. Under Settings, test the speakers and phones, and set up Apple
-   Home.
+   Home. The code for the Home app is in the "HomeKit Pairing" notification of Home Assistant.
 
 The Marketplace is part of Home Assistant 2026.11 and newer. On 2026.10, use [HACS](https://hacs.xyz) > **Custom
 repositories** instead, with the type **Integration**.

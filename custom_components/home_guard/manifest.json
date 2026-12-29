@@ -30,5 +30,5 @@
     "srptools>=1.0.1,<2"
   ],
   "single_config_entry": true,
-  "version": "0.5.0"
+  "version": "0.6.0"
 }

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import base64
 import socket
 from typing import Any
 
@@ -15,7 +14,6 @@ from .people import Refused
 
 HOMEKIT = "homekit"
 FIRST_PORT = 21070
-RUNNING = 1  # homekit.const.STATUS_RUNNING
 
 
 def _entities(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, str]:
@@ -38,24 +36,9 @@ def _bridge(hass: HomeAssistant, entry: ConfigEntry) -> ConfigEntry | None:
 
 
 def status(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, Any]:
-    """state: none, starting, waiting (with the code to scan) or paired."""
-    if not (bridge := _bridge(hass, entry)):
-        return {"state": "none"}
-    data = getattr(bridge, "runtime_data", None)
-    homekit = getattr(data, "homekit", None)
-    driver = getattr(homekit, "driver", None)
-    if driver is None or homekit.status != RUNNING:
-        return {"state": "starting"}
-    # A bridge only picks up new devices when it starts
-    alarm = _entities(hass, entry)["alarm_control_panel"]
-    if homekit.bridge and alarm not in [getattr(a, "entity_id", None) for a in homekit.bridge.accessories.values()]:
-        return {"state": "none", "bridge": bridge.title}
-    if driver.state.paired:
-        return {"state": "paired"}
-    if not (qr := data.pairing_qr):
-        return {"state": "starting"}
-    image = "data:image/svg+xml;base64," + base64.b64encode(qr).decode()
-    return {"state": "waiting", "code": driver.state.pincode.decode(), "qr": image}
+    """The name of the HomeKit Bridge that has our alarm, or None. HomeKit itself shows the code to scan."""
+    bridge = _bridge(hass, entry)
+    return {"bridge": bridge.title if bridge else None}
 
 
 def _free_port(taken: set[int]) -> int:
@@ -71,10 +54,8 @@ def _free_port(taken: set[int]) -> int:
 
 
 async def set_up(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Uses the HomeKit Bridge that takes the alarm, or makes one with only the alarm and its countdown."""
-    if bridge := _bridge(hass, entry):
-        if status(hass, entry)["state"] == "none":
-            await hass.config_entries.async_reload(bridge.entry_id)
+    """Makes a HomeKit Bridge with only the alarm and its countdown, unless one has the alarm already."""
+    if _bridge(hass, entry):
         return
     ours = _entities(hass, entry)
     bridges = hass.config_entries.async_entries(HOMEKIT)

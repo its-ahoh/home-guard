@@ -25,6 +25,14 @@ class Room:
         self.most = 0
         self.broken = {}
         self.restore_seconds = 0
+        self.saved = []  # what was written, with the level at that moment
+        self.normal = {}
+
+    async def save(self, volumes):
+        self.saved.append((dict(volumes), self.level))
+
+    def player(self):
+        return Player(None, self.save, self.normal.get, self.speaker)
 
     def speaker(self, id, scan):
         room = self
@@ -67,7 +75,7 @@ async def until(check):
 
 
 async def test_chime_then_siren_then_own_volume(room):
-    player = Player(None, room.speaker)
+    player = room.player()
     await player.set(CHIME)
     await until(lambda: room.playing == {"left": 25, "right": 25})
     await player.set(SIREN)
@@ -77,7 +85,7 @@ async def test_chime_then_siren_then_own_volume(room):
 
 
 async def test_a_siren_during_the_restore_is_not_turned_down(room):
-    player = Player(None, room.speaker)
+    player = room.player()
     room.restore_seconds = 0.2
     await player.set(CHIME)
     await until(lambda: len(room.playing) == 2)
@@ -90,7 +98,7 @@ async def test_a_siren_during_the_restore_is_not_turned_down(room):
 
 
 async def test_a_new_alarm_just_after_another_keeps_the_own_volume(room):
-    player = Player(None, room.speaker)
+    player = room.player()
     await player.set(SIREN)
     await until(lambda: len(room.playing) == 2)
     await player.close()
@@ -109,14 +117,14 @@ async def test_a_new_alarm_just_after_another_keeps_the_own_volume(room):
 
 
 async def test_the_last_order_wins(room):
-    player = Player(None, room.speaker)
+    player = room.player()
     await asyncio.gather(player.set(CHIME), player.set(SIREN), player.set(None))
     await player.close()
     assert (room.playing, room.level) == ({}, -20.0)
 
 
 async def test_one_broken_speaker_does_not_stop_the_other(room):
-    player = Player(None, room.speaker)
+    player = room.player()
     room.broken["left"] = LookupError("gone")
     await player.set(SIREN)
     await until(lambda: room.playing == {"right": 100})
@@ -127,7 +135,7 @@ async def test_one_broken_speaker_does_not_stop_the_other(room):
 
 
 async def test_test_plays_once(room):
-    player = Player(None, room.speaker)
+    player = room.player()
     await player.test(CHIME)
     await player.close()
     assert room.level == -20.0
@@ -138,7 +146,7 @@ async def test_test_plays_once(room):
     [(LookupError(), "Not found"), (OSError("status 403"), "Refused"), (OSError("no route"), "did not play")],
 )
 async def test_test_says_what_is_wrong(room, err, said):
-    player = Player(None, room.speaker)
+    player = room.player()
     room.broken["right"] = err
     with pytest.raises(SpeakerError, match=said):
         await player.test(CHIME)
@@ -146,7 +154,7 @@ async def test_test_says_what_is_wrong(room, err, said):
 
 
 async def test_the_alarm_ends_a_test(room):
-    player = Player(None, room.speaker)
+    player = room.player()
     room.broken["left"] = None
     real = airplay.looped
     try:
@@ -231,7 +239,7 @@ def test_a_long_countdown_is_sent_in_parts():
 
 
 async def test_a_countdown_plays_on_every_speaker(room):
-    player = Player(None, room.speaker)
+    player = room.player()
     order = Order(("left", "right"), "countdown-bells", 25, 30, time.time() + 30)
     await player.set(order)
     await until(lambda: room.playing == {"left": 25, "right": 25})
@@ -239,3 +247,129 @@ async def test_a_countdown_plays_on_every_speaker(room):
     await until(lambda: room.playing == {"left": 100, "right": 100})
     await player.close()
     assert room.level == -20.0
+
+
+class Two(Room):
+    """Speakers that each have a volume of their own. One that is None here doesn't tell it."""
+
+    def __init__(self, **levels):
+        super().__init__()
+        self.levels = levels
+
+    def speaker(self, id, scan):
+        room, fake = self, super().speaker(id, scan)
+
+        async def volume():
+            return None if id in room.silent else room.levels[id]
+
+        async def play(percent, sound):
+            fake.changed = True
+            room.levels[id] = decibels(percent)
+            room.playing[id] = percent
+            try:
+                await asyncio.sleep(60)
+            finally:
+                del room.playing[id]
+
+        async def restore(volume):
+            if id in room.gone:
+                await asyncio.sleep(60)
+            room.levels[id] = volume
+            fake.changed = False
+
+        fake.volume, fake.play, fake.restore = volume, play, restore
+        return fake
+
+    silent = frozenset()
+    gone = frozenset()
+
+
+async def siren(room, player):
+    await player.set(SIREN)
+    await until(lambda: len(room.playing) == 2)
+
+
+async def test_a_speaker_that_does_not_tell_its_volume_is_left_alone(room):
+    two = Two(left=-20.0, right=-9.0)
+    two.silent = {"right"}
+    player = two.player()
+    await siren(two, player)
+    await player.close()
+    assert two.levels == {"left": -20.0, "right": decibels(100)}
+    assert two.saved[-1][0] == {}
+
+
+async def test_a_speaker_that_does_not_tell_its_volume_gets_the_one_the_owner_chose(room):
+    two = Two(left=-20.0, right=-9.0)
+    two.silent = {"right"}
+    two.normal = {"left": 90, "right": 40}  # left tells its own, so 90 is not used
+    player = two.player()
+    await siren(two, player)
+    await player.close()
+    assert two.levels == {"left": -20.0, "right": decibels(40)}
+
+
+async def test_the_volume_is_saved_before_it_changes(room):
+    player = room.player()
+    await siren(room, player)
+    assert room.saved[0][1] == -20.0
+    assert room.saved[-1][0] == {"left": -20.0, "right": -20.0}
+    await player.close()
+    assert room.saved[-1][0] == {}
+
+
+async def test_the_own_volume_survives_a_crash_during_the_siren(room):
+    two = Two(left=-20.0, right=-9.0)
+    first = two.player()
+    await siren(two, first)
+    saved = two.saved[-1][0]
+    await first._silence()  # the end, without putting anything back
+    assert two.levels == {"left": 0, "right": 0}
+
+    # The siren goes on after the restart
+    second = two.player()
+    second.recover(saved)
+    await siren(two, second)
+    await second.close()
+    assert two.levels == {"left": -20.0, "right": -9.0}
+
+    # Or the alarm is off by then
+    two.levels = {"left": 0, "right": 0}
+    third = two.player()
+    third.recover(saved)
+    await third.restore_rest()
+    await third._restoring
+    assert two.levels == {"left": -20.0, "right": -9.0}
+    assert two.saved[-1][0] == {}
+
+
+async def test_a_speaker_that_was_gone_gets_its_volume_later(room, monkeypatch):
+    monkeypatch.setattr(airplay, "RESTORE_SECONDS", 0.05)
+    two = Two(left=-20.0, right=-9.0)
+    player = two.player()
+    await siren(two, player)
+    two.gone = {"right"}
+    await player.close()
+    assert two.levels == {"left": -20.0, "right": 0}
+    assert two.saved[-1][0] == {"right": -9.0}
+    two.gone = frozenset()
+    await player.restore_rest()
+    await player._restoring
+    assert two.levels == {"left": -20.0, "right": -9.0}
+
+
+async def test_the_siren_plays_when_the_volume_can_not_be_saved(room):
+    room.save = AsyncMock(side_effect=OSError("disk full"))
+    player = room.player()
+    await siren(room, player)
+    await player.close()
+    assert room.level == -20.0
+
+
+async def test_whether_a_speaker_tells_its_volume(room):
+    two = Two(left=-20.0, right=-9.0)
+    two.silent = {"right"}
+    player = two.player()
+    assert [await player.tells_volume(i) for i in ("left", "right")] == [True, False]
+    two.broken["left"] = OSError("gone")
+    assert not await player.tells_volume("left")

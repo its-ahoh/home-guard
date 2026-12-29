@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable
 from functools import wraps
 import time
@@ -26,6 +27,7 @@ from .const import (
     CONF_HOME_NAME,
     CONF_LEAVE_SECONDS,
     CONF_PHONES_OFF,
+    CONF_SPEAKER_VOLUMES,
     COUNTDOWN_SOUNDS,
     DOMAIN,
 )
@@ -225,9 +227,20 @@ async def speakers(hass: HomeAssistant, guard: Guard, connection: Connection, ms
     except Exception as err:
         raise Refused("Could not search for speakers") from err
     on = guard.speakers_on()
+    asked = [id for id in on if id in found]
+    tells = dict(zip(asked, await asyncio.gather(*map(guard.player.tells_volume, asked)), strict=True))
+    volumes = guard.settings[CONF_SPEAKER_VOLUMES]
 
     def view(s: FoundSpeaker) -> dict[str, Any]:
-        return {"id": s.id, "name": s.name, "on": s.id in on, "found": s.id in found}
+        return {
+            "id": s.id,
+            "name": s.name,
+            "on": s.id in on,
+            "found": s.id in found,
+            # Not known for one that is off or wasn't found
+            "tellsVolume": tells.get(s.id),
+            "normalVolume": volumes.get(s.id),
+        }
 
     known = sorted(guard.speakers.values(), key=lambda s: s.name)
     return [view(s) for s in known if s.id in found or s.id in on]
@@ -236,6 +249,11 @@ async def speakers(hass: HomeAssistant, guard: Guard, connection: Connection, ms
 @command("speaker", SWITCH)
 async def speaker(hass: HomeAssistant, guard: Guard, connection: Connection, msg: dict[str, Any]) -> None:
     guard.set_speaker(msg["item"], msg["on"])
+
+
+@command("speaker/volume", {probatio.Required("item"): str, probatio.Required("volume"): probatio.Any(None, VOLUME)})
+async def speaker_volume(hass: HomeAssistant, guard: Guard, connection: Connection, msg: dict[str, Any]) -> None:
+    guard.set_speaker_volume(msg["item"], msg["volume"])
 
 
 @command("speaker/test", ITEM)

@@ -7,7 +7,7 @@ HomePods don't always send. Without that channel, the volume goes along with the
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass
 import io
 import logging
@@ -37,17 +37,17 @@ PART_SECONDS = 120
 EXTRA_SECONDS = 20
 RETRY_SECONDS = 1
 # How long the first speaker that is ready waits for the others to read their volume
-READ_SECONDS = 1.5
+READ_SECONDS = 3
 SILENCE_SECONDS = 2
 RESTORE_SECONDS = 8
 # A HomePod can still tell the sound's volume some seconds after it got its own back
 SETTLE_SECONDS = 30
 TEST_SECONDS = 30
-# For a speaker that doesn't tell its volume
-NORMAL_PERCENT = 35
 
 # Finds speakers: all of them, or the one with this id
 type Scan = Callable[..., Awaitable[list[BaseConfig]]]
+# The speakers whose volume we changed, with their own volume in decibels. None: it doesn't tell.
+type Volumes = dict[str, float | None]
 
 
 @dataclass(frozen=True)
@@ -121,7 +121,7 @@ class Speaker:
         self._scan = scan
         self.config: BaseConfig | None = None  # its address and services, from the last search
         self._storage = MemoryStorage()
-        self.before: float | None = None  # its own volume, in decibels
+        self.before: float | None = None  # its own volume, in decibels. None: not known
         self.changed = False
 
     async def find(self) -> None:
@@ -193,8 +193,18 @@ class Player:
     the first one's siren for the speaker's own.
     """
 
-    def __init__(self, scan: Scan, make_speaker: Callable[[str, Scan], Speaker] = Speaker) -> None:
+    def __init__(
+        self,
+        scan: Scan,
+        save: Callable[[Volumes], Awaitable[None]],
+        normal: Callable[[str], int | None],
+        make_speaker: Callable[[str, Scan], Speaker] = Speaker,
+    ) -> None:
+        """`save` keeps the volumes for `recover`. `normal` is what the owner chose, in percent."""
         self._scan = scan
+        self._save = save
+        self._normal = normal
+        self._kept: Volumes = {}
         self._make_speaker = make_speaker
         self._speakers: dict[str, Speaker] = {}
         self._wanted: Order | None = None
@@ -207,7 +217,6 @@ class Player:
         self._unread: set[str] = set()
         self._all_read = asyncio.Event()
         self._level: float | None = None  # decibels set by us
-        self._first: float | None = None  # the first volume that was read
         self._restored_at = -float(SETTLE_SECONDS)
 
     def found(self, configs: Iterable[BaseConfig]) -> None:
@@ -220,6 +229,30 @@ class Player:
         if id not in self._speakers:
             self._speakers[id] = self._make_speaker(id, self._scan)
         return self._speakers[id]
+
+    def recover(self, volumes: Mapping[str, float | None]) -> None:
+        """Takes over the volumes that were saved before Home Assistant stopped without putting them back."""
+        for id, volume in volumes.items():
+            speaker = self._speaker(id)
+            speaker.before, speaker.changed = volume, True
+        self._kept = dict(volumes)
+
+    async def restore_rest(self) -> None:
+        """Tries again for speakers that still don't have their own volume back."""
+        async with self._lock:
+            busy = self._restoring and not self._restoring.done()
+            if not (self._wanted or self._playing or self._tasks or busy) and self._kept:
+                self._restore()
+
+    async def tells_volume(self, id: str) -> bool:
+        speaker = self._speaker(id)
+        try:
+            async with asyncio.timeout(READ_SECONDS):
+                await speaker.find()
+                return await speaker.volume() is not None
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Speaker %s does not tell its volume: %s", id, reason(err))
+            return False
 
     async def set(self, order: Order | None) -> None:
         """Repeats this sound from now on, instead of the one that plays now. None: silence."""
@@ -265,10 +298,12 @@ class Player:
             await asyncio.wait([self._restoring], timeout=SILENCE_SECONDS)
         await self._silence()
         settled = asyncio.get_running_loop().time() - self._restored_at >= SETTLE_SECONDS
-        if settled and not any(s.changed for s in self._speakers.values()):
-            self._level = self._first = None
+        if settled:
             for speaker in self._speakers.values():
-                speaker.before = None
+                if not speaker.changed:
+                    speaker.before = None
+            if not any(s.changed for s in self._speakers.values()):
+                self._level = None
         speakers = [self._speaker(id) for id in order.speakers]
         self._unread = {s.id for s in speakers if not s.changed}
         self._all_read = asyncio.Event()
@@ -287,6 +322,7 @@ class Player:
                 await speaker.find()
                 if not speaker.changed:
                     await self._read_volume(speaker)
+                    await self._keep({**self._kept, speaker.id: speaker.before})
                 part = sound or await asyncio.get_running_loop().run_in_executor(None, countdown_part, order, time.time())
                 self._level = decibels(order.volume)
                 await speaker.play(order.volume, part)
@@ -310,12 +346,10 @@ class Player:
             volume = None
         _LOGGER.debug("Speaker %s is at %s dB", speaker.id, volume)
         if volume is not None and self._level is not None and abs(volume - self._level) < 0.1:
-            # This is the sound's volume, not its own: a late one of a stereo pair, or a new alarm just after another
-            volume = self._first if speaker.before is None else speaker.before
-        if volume is not None:
-            speaker.before = volume
-            if self._first is None:
-                self._first = volume
+            # This is the sound's volume, not its own: a new alarm just after another, or a late one of a stereo pair.
+            # The other one of the pair puts the volume of both back.
+            volume = speaker.before
+        speaker.before = volume
         self._unread.discard(speaker.id)
         if not self._unread:
             self._all_read.set()
@@ -323,6 +357,16 @@ class Player:
             await asyncio.wait_for(self._all_read.wait(), READ_SECONDS)
         except TimeoutError:
             pass
+
+    async def _keep(self, volumes: Volumes) -> None:
+        """Saves the volumes before a speaker gets another one. If that fails, the siren still has to play."""
+        if volumes == self._kept:
+            return
+        self._kept = volumes
+        try:
+            await self._save(volumes)
+        except Exception:
+            _LOGGER.exception("Could not save the volume of the speakers")
 
     async def _silence(self) -> None:
         self._turn += 1
@@ -336,15 +380,24 @@ class Player:
         self._restoring = asyncio.create_task(self._restore_all())
 
     async def _restore_all(self) -> None:
-        # One that didn't tell its volume may be half of a stereo pair, so it gets the volume of another speaker
-        other = decibels(NORMAL_PERCENT) if self._first is None else self._first
-        changed = [s for s in self._speakers.values() if s.changed]
-        restoring = (s.restore(other if s.before is None else s.before) for s in changed)
+        """Each speaker gets back exactly the volume it had. One that didn't tell it gets the one the owner chose."""
+        restoring = []
+        for speaker in self._speakers.values():
+            if not speaker.changed:
+                continue
+            volume = speaker.before
+            if volume is None and (percent := self._normal(speaker.id)) is not None:
+                volume = decibels(percent)
+            if volume is None:
+                speaker.changed = False  # nobody knows it, so it stays as it is
+            else:
+                restoring.append(speaker.restore(volume))
         try:
             await asyncio.wait_for(asyncio.gather(*restoring), RESTORE_SECONDS)
         except TimeoutError:
-            _LOGGER.warning("Could not put the volume of the speakers back")
+            _LOGGER.warning("Could not put the volume of the speakers back yet")
         self._restored_at = asyncio.get_running_loop().time()
+        await self._keep({s.id: s.before for s in self._speakers.values() if s.changed})
 
 
 def reason(err: BaseException) -> str:

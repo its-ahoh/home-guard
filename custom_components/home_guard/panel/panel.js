@@ -39,7 +39,7 @@ const app = {
   pinFor: null, // 'disarm' while a shared screen is asking for a PIN outside countdown/alarm
   draft: {}, // what is typed in the forms
   handover: null, // { role } the only owner is about to take, while choosing the next owner
-  appleHome: null, // { state, code, qr }
+  appleHome: null, // { bridge, error, busy }
 };
 
 // ---------- helpers ----------
@@ -137,15 +137,8 @@ let retry = null;
 
 const myVersion = new URL(import.meta.url).searchParams.get('v');
 
-/** After an update, a page that stayed open would misread the new answers. Tries once for each version. */
-function reloadIfOld(version) {
-  if (!version || !myVersion || version === myVersion || sessionStorage.homeGuardReloaded === version) return;
-  sessionStorage.homeGuardReloaded = version;
-  location.reload();
-}
-
 function applyState(state) {
-  reloadIfOld(state.pageVersion);
+  app.oldPage = Boolean(state.pageVersion && myVersion && state.pageVersion !== myVersion);
   const before = app.snapshot?.state;
   app.clockOffset = state.serverTime - Date.now();
   app.lastUpdate = Date.now();
@@ -272,6 +265,16 @@ const setSpeaker = (item, on) =>
     await api('speaker', { item, on });
     app.speakers.list.find((s) => s.id === item).on = on;
     delete app.speakerTests[item];
+    if (!on) return;
+    render();
+    const list = await api('speakers'); // tells whether this one knows its volume
+    if (app.speakers?.list) app.speakers.list = list;
+  });
+
+const setNormalVolume = (item, volume) =>
+  attempt(async () => {
+    await api('speaker/volume', { item, volume });
+    app.speakers.list.find((s) => s.id === item).normalVolume = volume;
   });
 
 const setPhone = (item, on) =>
@@ -370,21 +373,15 @@ async function saveHome(next) {
   render();
 }
 
-let appleHomeTimer = null;
-
-/** Asks again while the code is on screen or on its way, to see it was added. */
 async function loadAppleHome(command = 'apple_home') {
-  clearTimeout(appleHomeTimer);
-  app.appleHome ??= {};
-  const mine = app.appleHome;
+  const mine = (app.appleHome ??= {});
   try {
     Object.assign(mine, { error: '' }, await api(command));
   } catch (err) {
     mine.error = err.message;
   }
-  if (app.appleHome !== mine) return;
-  render();
-  if (['starting', 'waiting'].includes(mine.state)) appleHomeTimer = setTimeout(() => app.appleHome === mine && wanted && loadAppleHome(), 2500);
+  mine.busy = false;
+  if (app.appleHome === mine) render();
 }
 
 function alertLater(message) {
@@ -493,9 +490,12 @@ function shell(body) {
       ${tab('/history', 'History', 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16z M12 8v4l3 2', r === '/history')}
       ${tab('/settings', 'Settings', GEAR, r.startsWith('/settings'))}
     </nav>
-    <main class="page" ${sheet ? 'inert' : ''}>${app.offline ? offlineBanner() : ''}${strip}${body}${app.toast ? `<div class="banner"><span>${esc(app.toast)}</span></div>` : ''}</main>${sheet}
+    <main class="page" ${sheet ? 'inert' : ''}>${app.offline ? offlineBanner() : ''}${app.oldPage ? UPDATE_BANNER : ''}${strip}${body}${app.toast ? `<div class="banner"><span>${esc(app.toast)}</span></div>` : ''}</main>${sheet}
   </div>`;
 }
+
+/** The person chooses when: they may be in the middle of something. */
+const UPDATE_BANNER = '<div class="locked"><span>Home Guard was updated</span><button data-reload>Reload</button></div>';
 
 function offlineBanner() {
   return `<div class="banner">${icon('M12 3l10 18H2z M12 10v5 M12 18h.01', 22, '#B45309', 2)}
@@ -688,6 +688,14 @@ function volumeRow(sound, title, value) {
     <input type="range" min="5" max="100" step="5" value="${value}" data-volume="${sound}" aria-label="${title} volume"></span></label>`;
 }
 
+/** For a speaker that doesn't tell its volume, so it can't be put back by itself. */
+function normalVolumeRow(s) {
+  const choices = Array.from({ length: 20 }, (_, i) => (i + 1) * 5);
+  const option = (value, text) => `<option value="${value}" ${value === (s.normalVolume ?? '') ? 'selected' : ''}>${text}</option>`;
+  return `<label class="row under"><span class="grow"><span class="title">Volume afterwards</span><span class="sub">${s.normalVolume ? 'This speaker doesn’t tell its volume' : 'This speaker doesn’t tell its volume, so it stays as loud as the last sound'}</span></span>
+    <select class="inline" data-normal-volume="${esc(s.id)}">${option('', 'Leave as is')}${choices.map((v) => option(v, `${v}%`)).join('')}</select></label>`;
+}
+
 const SOUND_TITLES = { countdown: 'Countdown chime', alarm: 'Siren' };
 
 function soundRow(sound, st) {
@@ -760,7 +768,7 @@ function settingsPage(r) {
     const page = (rows) => `${back}<h1>Siren and speakers</h1><div class="card">${rows}</div>
       <div class="section-label">Sound</div><div class="card">${soundRow('countdown', st)}${soundRow('alarm', st)}</div>
       <div class="section-label">Volume</div><div class="card">${volumeRow('countdown', SOUND_TITLES.countdown, st.volumes.countdown)}${volumeRow('alarm', SOUND_TITLES.alarm, st.volumes.alarm)}</div>
-      <span class="hint">For all speakers. Test plays a short countdown, a bit louder. Afterwards, speakers go back to their own volume.</span>`;
+      <span class="hint">For all speakers. Test plays a short countdown, a bit louder. Afterwards, each speaker gets back the volume it had.</span>`;
     if (!app.speakers) loadList('speakers');
     const { list, error } = app.speakers;
     if (error) return page(note(error));
@@ -771,7 +779,7 @@ function settingsPage(r) {
         const sub = test === 'busy' ? 'Playing…' : test === 'played' ? 'Played' : test || (s.found ? '' : 'Not found on the network');
         return `<div class="row"><span class="grow"><span class="title">${esc(s.name)}</span>${sub ? `<span class="sub">${esc(sub)}</span>` : ''}</span>
           ${s.on ? `<button class="chip" data-test-speaker="${esc(s.id)}" ${test === 'busy' ? 'disabled' : ''}>Test</button>` : ''}
-          <input type="checkbox" class="switch" data-speaker="${esc(s.id)}" aria-label="${esc(s.name)}" ${s.on ? 'checked' : ''}></div>`;
+          <input type="checkbox" class="switch" data-speaker="${esc(s.id)}" aria-label="${esc(s.name)}" ${s.on ? 'checked' : ''}></div>${s.on && s.tellsVolume === false ? normalVolumeRow(s) : ''}`;
       })
       .join('');
     return page(rows || note('No speakers found'));
@@ -840,15 +848,17 @@ function settingsPage(r) {
   if (r === '/settings/apple-home') {
     const note = (text) => `<div class="card"><div class="row"><span class="sub">${esc(text)}</span></div></div>`;
     if (!app.appleHome) loadAppleHome();
-    const { state, code, qr, bridge, error, busy } = app.appleHome;
+    const { bridge, error, busy } = app.appleHome;
     const head = `${back}<h1>Apple Home</h1>`;
     if (error) return `${head}${note(error)}`;
-    if (state === 'paired') return `${head}${note('Added. Arm and disarm in the Home app or with Siri.')}
-      <span class="hint">For alerts, turn on notifications for Home Guard and Security Countdown in the Home app.</span>`;
-    if (state === 'waiting') return `${head}<div class="card qr"><img src="${esc(qr)}" alt="Setup code"><b>${esc(code)}</b></div><span class="hint">In the Home app: + > Add Accessory, then scan this code</span>`;
-    if (state === 'starting' || busy) return `${head}${note('Starting…')}`;
-    if (state === 'none') return `${head}${note('Arm and disarm in the Home app or with Siri, and get its alerts.')}<button class="primary" data-apple-home>Set up</button>
-      <span class="hint">${bridge ? `This restarts your HomeKit Bridge ${esc(bridge)}, which then adds Home Guard.` : 'This adds a HomeKit Bridge to Home Assistant, with only Home Guard in it.'}</span>`;
+    if (busy) return `${head}${note('Starting…')}`;
+    if (bridge) {
+      const steps = ['In Home Assistant, open Notifications and find “HomeKit Pairing”.', 'In the Home app: + > Add Accessory. Scan the code in that notification.', 'For alerts, turn on notifications for Home Guard and Security Countdown in the Home app.'];
+      return `${head}<div class="card">${steps.map((s, i) => `<div class="row"><span class="step">${i + 1}</span><span class="grow"><span class="title">${esc(s)}</span></span></div>`).join('')}</div>
+        <span class="hint">Home Guard is in the HomeKit Bridge “${esc(bridge)}”. No notification, or Home Guard is missing in the Home app? Reload that bridge in Home Assistant: Settings > Devices & services > HomeKit Bridge. A bridge that is in the Home app already needs no code.</span>`;
+    }
+    if (bridge === null) return `${head}${note('Arm and disarm in the Home app or with Siri, and get its alerts.')}<button class="primary" data-apple-home>Set up</button>
+      <span class="hint">This adds a HomeKit Bridge to Home Assistant, with only Home Guard in it.</span>`;
     return head;
   }
   if (r === '/settings/sensors') {
@@ -890,6 +900,7 @@ $app.addEventListener('click', (e) => {
     go(link.slice(1));
   } else if (t.dataset.arm) arm(t.dataset.arm);
   else if ('disarm' in t.dataset) disarm();
+  else if ('reload' in t.dataset) location.reload();
   else if ('menu' in t.dataset) $app.dispatchEvent(new Event('hass-toggle-menu', { bubbles: true, composed: true }));
   else if ('cancelHandover' in t.dataset) closeHandover();
   else if (t.dataset.testSpeaker) test(app.speakerTests, 'speaker/test', t.dataset.testSpeaker, 'played');
@@ -916,11 +927,12 @@ $app.addEventListener('keydown', (e) => {
 });
 
 $app.addEventListener('change', (e) => {
-  const { timing, roleFor, speaker, phone, volume } = e.target.dataset;
+  const { timing, roleFor, speaker, phone, volume, normalVolume } = e.target.dataset;
   if (timing) saveSettings({ [timing === 'leaveSeconds' ? 'leave_seconds' : 'countdown_seconds']: Number(e.target.value) });
   if (roleFor) changeRole(roleFor, e.target.value);
   if (speaker) setSpeaker(speaker, e.target.checked);
   if (phone) setPhone(phone, e.target.checked);
+  if (normalVolume) setNormalVolume(normalVolume, e.target.value ? Number(e.target.value) : null);
   if (volume) saveSettings({ [`${volume}_volume`]: Number(e.target.value) });
 });
 
@@ -1104,9 +1116,9 @@ button.mark:disabled { opacity: .5; cursor: default; }
 .switch:checked::after { left: 22px; }
 .switch:disabled { opacity: .5; }
 
-/* Pairing and Apple Home codes */
-.qr { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 20px; font-size: 22px; font-variant-numeric: tabular-nums; }
-.qr img { width: min(260px, 100%); height: auto; }
+
+.row.under { border-top: none; padding-top: 0; }
+.step { flex-shrink: 0; width: 26px; height: 26px; border-radius: 13px; background: var(--accent-soft); color: var(--accent); font-size: 14px; font-weight: 600; line-height: 26px; text-align: center; }
 .card a.row:first-child { border-top: none; }
 
 .pick { width: 22px; height: 22px; margin: 0; flex-shrink: 0; accent-color: var(--accent); }

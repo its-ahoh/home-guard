@@ -12,6 +12,7 @@ CONF_SENSORS_HOME = "sensors_home"  # sensor: on or off, for those that differ f
 CONF_SENSORS_AWAY = "sensors_away"
 CONF_SPEAKERS_OFF = "speakers_off"
 CONF_SPEAKERS_ON = "speakers_on"
+CONF_SPEAKER_VOLUMES = "speaker_volumes"  # speaker: its normal volume, for one that does not tell it
 CONF_PHONES_OFF = "phones_off"
 CONF_COUNTDOWN_SOUND = "countdown_sound"
 CONF_COUNTDOWN_VOLUME = "countdown_volume"
@@ -52,6 +53,7 @@ DEFAULTS = {
     CONF_SENSORS_AWAY: {},
     CONF_SPEAKERS_OFF: [],
     CONF_SPEAKERS_ON: [],
+    CONF_SPEAKER_VOLUMES: {},
     CONF_PHONES_OFF: [],
     CONF_COUNTDOWN_SOUND: "bells",
     # The chime is quiet, but heard in the same room
