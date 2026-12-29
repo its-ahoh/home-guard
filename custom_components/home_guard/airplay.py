@@ -43,7 +43,7 @@ RESTORE_SECONDS = 8
 # A HomePod can still tell the sound's volume some seconds after it got its own back
 SETTLE_SECONDS = 30
 TEST_SECONDS = 30
-TEST_CHIMES = 3
+TEST_CHIMES = 2
 
 # Finds speakers: all of them, or the one with this id
 type Scan = Callable[..., Awaitable[list[BaseConfig]]]

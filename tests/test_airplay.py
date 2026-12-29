@@ -175,14 +175,14 @@ async def test_the_alarm_ends_a_test(room):
 
 
 @pytest.mark.parametrize("name", chime.GAPS)
-def test_a_test_is_three_chimes(name):
+def test_a_test_is_two_chimes(name):
     with wave.open(io.BytesIO(airplay.test_sound(f"countdown-{name}"))) as sound:
         rate, samples = sound.getframerate(), array("h", sound.readframes(sound.getnframes()))
-    assert len(samples) == 4 * rate
-    # Loud at the start of the first three seconds; by the fourth the last one fades away
-    peaks = [max(map(abs, samples[s * rate : s * rate + rate // 2])) for s in range(4)]
-    assert min(peaks[:3]) > 1000
-    assert max(map(abs, samples[-rate // 10 :])) < peaks[2] / 4
+    assert len(samples) == 3 * rate
+    # Loud at the start of the first two seconds; in the third the last one fades away
+    peaks = [max(map(abs, samples[s * rate : s * rate + rate // 2])) for s in range(3)]
+    assert min(peaks[:2]) > 1000
+    assert max(map(abs, samples[-rate // 10 :])) < peaks[1] / 4
 
 
 def test_every_sound_is_there():
