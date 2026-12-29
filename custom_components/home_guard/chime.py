@@ -41,6 +41,15 @@ def next_start(total: float, at: float) -> float:
 
 def countdown(notes: Path, gap: float, total: float, begin: float, seconds: float) -> bytes:
     """The part of a countdown of `total` seconds that starts at `begin` and lasts `seconds`, as a WAV file."""
+    return _chimes(notes, gap, starts(total, begin + seconds), begin, seconds)
+
+
+def few(notes: Path, gap: float, count: int) -> bytes:
+    """`count` chimes, one each second, to try a speaker. As a WAV file."""
+    return _chimes(notes, gap, [(float(at), 1.0) for at in range(count)], 0, count + 1)
+
+
+def _chimes(notes: Path, gap: float, chimes: list[tuple[float, float]], begin: float, seconds: float) -> bytes:
     with wave.open(str(notes)) as file:
         params, samples = file.getparams(), array("h", file.readframes(file.getnframes()))
     if sys.byteorder == "big":
@@ -49,7 +58,6 @@ def countdown(notes: Path, gap: float, total: float, begin: float, seconds: floa
     count = len(samples) // size
     out = array("h", bytes(2 * int(seconds * rate)))
     fade = int(FADE_SECONDS * rate)
-    chimes = starts(total, begin + seconds)
     for number in range(count):
         note = samples[number * size : (number + 1) * size]
         at = [start + number * min(gap, pause / count) for start, pause in chimes]

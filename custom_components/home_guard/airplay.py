@@ -43,6 +43,7 @@ RESTORE_SECONDS = 8
 # A HomePod can still tell the sound's volume some seconds after it got its own back
 SETTLE_SECONDS = 30
 TEST_SECONDS = 30
+TEST_CHIMES = 3
 
 # Finds speakers: all of them, or the one with this id
 type Scan = Callable[..., Awaitable[list[BaseConfig]]]
@@ -103,6 +104,12 @@ def looped(file: Path, seconds: float) -> bytes:
         longer.setparams(params)
         longer.writeframes(frames * max(1, -int(-seconds * params.framerate // params.nframes)))
     return out.getvalue()
+
+
+def test_sound(name: str) -> bytes:
+    """A few chimes of this countdown, as a WAV file. Enough to hear that a speaker works."""
+    name = name.removeprefix("countdown-")
+    return chime.few(SOUNDS_DIR / f"notes-{name}.wav", chime.GAPS[name], TEST_CHIMES)
 
 
 def countdown_part(order: Order, now: float) -> bytes:
@@ -268,7 +275,7 @@ class Player:
                 self._restore()
 
     async def test(self, order: Order) -> None:
-        """Plays a sound once on every speaker. Raises SpeakerError when one of them fails."""
+        """Plays a few chimes of a countdown on every speaker. Raises SpeakerError when one of them fails."""
         async with self._test_lock:
             async with self._lock:
                 if self._wanted:
@@ -307,10 +314,12 @@ class Player:
         speakers = [self._speaker(id) for id in order.speakers]
         self._unread = {s.id for s in speakers if not s.changed}
         self._all_read = asyncio.Event()
-        file = SOUNDS_DIR / f"{order.sound}.wav"
+        loop = asyncio.get_running_loop()
         sound = None
-        if not order.ends_at:
-            sound = await asyncio.get_running_loop().run_in_executor(None, looped, file, 0 if once else LOOP_SECONDS)
+        if once:
+            sound = await loop.run_in_executor(None, test_sound, order.sound)
+        elif not order.ends_at:
+            sound = await loop.run_in_executor(None, looped, SOUNDS_DIR / f"{order.sound}.wav", LOOP_SECONDS)
         self._tasks = [asyncio.create_task(self._keep_playing(s, order, sound, once)) for s in speakers]
         return self._tasks
 

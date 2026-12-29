@@ -284,7 +284,7 @@ class Guard:
         return tuple(sorted(s.id for s in self.speakers.values() if (s.id not in off if s.homepod else s.id in on)))
 
     async def test_speaker(self, id: str) -> None:
-        """Plays a short countdown, a bit louder than a real one."""
+        """Plays a few chimes, a bit louder than a real countdown."""
         if id not in self.speakers_on():
             raise Refused("Switch the speaker on first")
         volume = min(100, self.settings[CONF_COUNTDOWN_VOLUME] + TEST_LOUDER)

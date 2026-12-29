@@ -1,3 +1,4 @@
+from array import array
 import asyncio
 import io
 import time
@@ -156,9 +157,9 @@ async def test_test_says_what_is_wrong(room, err, said):
 async def test_the_alarm_ends_a_test(room):
     player = room.player()
     room.broken["left"] = None
-    real = airplay.looped
+    real = airplay.test_sound
     try:
-        airplay.looped = lambda file, seconds: real(file, 40)  # a test that lasts
+        airplay.test_sound = lambda name: bytes(1_000_000)  # a test that lasts
         test = asyncio.create_task(player.test(CHIME))
         await until(lambda: len(room.playing) == 2)
         await player.set(SIREN)
@@ -168,9 +169,20 @@ async def test_the_alarm_ends_a_test(room):
         with pytest.raises(SpeakerError, match="Disarm first"):
             await player.test(CHIME)
     finally:
-        airplay.looped = real
+        airplay.test_sound = real
     await player.close()
     assert room.level == -20.0
+
+
+@pytest.mark.parametrize("name", chime.GAPS)
+def test_a_test_is_three_chimes(name):
+    with wave.open(io.BytesIO(airplay.test_sound(f"countdown-{name}"))) as sound:
+        rate, samples = sound.getframerate(), array("h", sound.readframes(sound.getnframes()))
+    assert len(samples) == 4 * rate
+    # Loud at the start of the first three seconds; by the fourth the last one fades away
+    peaks = [max(map(abs, samples[s * rate : s * rate + rate // 2])) for s in range(4)]
+    assert min(peaks[:3]) > 1000
+    assert max(map(abs, samples[-rate // 10 :])) < peaks[2] / 4
 
 
 def test_every_sound_is_there():
