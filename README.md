@@ -79,12 +79,10 @@ People sign in with their Home Assistant account. Each account has a role, check
 If you run both versions, arm only one of them, and switch off Security Countdown under Doors and windows in the older
 one.
 
-To run its tests, with Python 3.14.2 or newer:
+## Contributing
 
-```bash
-pip install pytest-homeassistant-custom-component pyatv==0.18.0 "srptools<2" home-assistant-frontend
-pytest
-```
+Bug reports, ideas and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for the rules and how to run the
+tests.
 
 ## License
 

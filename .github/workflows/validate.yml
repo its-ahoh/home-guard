@@ -1,4 +1,4 @@
-# Checks the integration with the tools of HACS and Home Assistant.
+# Checks the integration with the tools of HACS and Home Assistant, and runs its tests.
 name: Validate
 
 on:
@@ -12,6 +12,8 @@ permissions: {}
 jobs:
   hacs:
     name: HACS
+    # For a pull request it looks at the fork itself, which has no topics or issues and would fail
+    if: ${{ !github.event.pull_request.head.repo.fork }}
     runs-on: ubuntu-latest
     steps:
       - uses: hacs/action@main
@@ -26,3 +28,17 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: home-assistant/actions/hassfest@master
+
+  tests:
+    name: Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+      - run: pip install pytest-homeassistant-custom-component pyatv==0.18.0 "srptools<2" home-assistant-frontend
+      - run: pytest
