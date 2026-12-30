@@ -32,8 +32,8 @@ const app = {
   settings: null,
   speakers: null, // { list, error }; null = not searched yet
   phones: null, // { list, error }; null = not asked yet
-  phoneTests: {}, // id -> 'busy' | 'sent' | what went wrong
-  speakerTests: {}, // id -> 'busy' | 'played' | what went wrong
+  phoneTests: {}, // id -> 'busy' | 'done' | what went wrong
+  speakerTests: {}, // id -> 'busy' | 'done' | what went wrong
   pin: '',
   pinError: '',
   pinFor: null, // 'disarm' while a shared screen is asking for a PIN outside countdown/alarm
@@ -284,17 +284,30 @@ const setPhone = (item, on) =>
     delete app.phoneTests[item];
   });
 
-async function test(tests, command, item, done) {
+async function test(tests, command, item) {
   tests[item] = 'busy';
   render();
   try {
     await api(command, { item });
-    tests[item] = done;
+    tests[item] = 'done';
+    setTimeout(() => {
+      if (tests[item] !== 'done') return;
+      delete tests[item];
+      render();
+    }, 3000);
   } catch (err) {
     tests[item] = err.message;
   }
   render();
 }
+
+/** The button itself tells how the test goes. Only what went wrong needs a line of text. */
+function testButton(what, id, state, busy, done) {
+  const text = state === 'busy' ? busy : state === 'done' ? done : 'Test';
+  return `<button class="chip test${state === 'done' ? ' on' : ''}" data-test-${what}="${esc(id)}" ${state === 'busy' ? 'disabled' : ''}>${text}</button>`;
+}
+
+const testProblem = (state) => (state && state !== 'busy' && state !== 'done' ? state : '');
 
 async function savePin(current) {
   const { pinName, pin, expires } = app.draft;
@@ -776,9 +789,9 @@ function settingsPage(r) {
     const rows = list
       .map((s) => {
         const test = app.speakerTests[s.id];
-        const sub = test === 'busy' ? 'Playing…' : test === 'played' ? 'Played' : test || (s.found ? '' : 'Not found on the network');
+        const sub = testProblem(test) || (s.found ? '' : 'Not found on the network');
         return `<div class="row"><span class="grow"><span class="title">${esc(s.name)}</span>${sub ? `<span class="sub">${esc(sub)}</span>` : ''}</span>
-          ${s.on ? `<button class="chip" data-test-speaker="${esc(s.id)}" ${test === 'busy' ? 'disabled' : ''}>Test</button>` : ''}
+          ${s.on ? testButton('speaker', s.id, test, 'Playing…', 'Played') : ''}
           <input type="checkbox" class="switch" data-speaker="${esc(s.id)}" aria-label="${esc(s.name)}" ${s.on ? 'checked' : ''}></div>${s.on && s.tellsVolume === false ? normalVolumeRow(s) : ''}`;
       })
       .join('');
@@ -795,9 +808,9 @@ function settingsPage(r) {
     const rows = list
       .map((p) => {
         const test = app.phoneTests[p.id];
-        const sub = test === 'busy' ? 'Sending…' : test === 'sent' ? 'Sent. Check the phone.' : test ?? '';
+        const sub = testProblem(test);
         return `<div class="row"><span class="grow"><span class="title">${esc(p.name)}</span>${sub ? `<span class="sub">${esc(sub)}</span>` : ''}</span>
-          ${p.on ? `<button class="chip" data-test-phone="${esc(p.id)}" ${test === 'busy' ? 'disabled' : ''}>Test</button>` : ''}
+          ${p.on ? testButton('phone', p.id, test, 'Sending…', 'Sent') : ''}
           <input type="checkbox" class="switch" data-phone="${esc(p.id)}" aria-label="${esc(p.name)}" ${p.on ? 'checked' : ''}></div>`;
       })
       .join('');
@@ -903,8 +916,8 @@ $app.addEventListener('click', (e) => {
   else if ('reload' in t.dataset) location.reload();
   else if ('menu' in t.dataset) $app.dispatchEvent(new Event('hass-toggle-menu', { bubbles: true, composed: true }));
   else if ('cancelHandover' in t.dataset) closeHandover();
-  else if (t.dataset.testSpeaker) test(app.speakerTests, 'speaker/test', t.dataset.testSpeaker, 'played');
-  else if (t.dataset.testPhone) test(app.phoneTests, 'phone/test', t.dataset.testPhone, 'sent');
+  else if (t.dataset.testSpeaker) test(app.speakerTests, 'speaker/test', t.dataset.testSpeaker);
+  else if (t.dataset.testPhone) test(app.phoneTests, 'phone/test', t.dataset.testPhone);
   else if (t.dataset.removePin) removePin(t.dataset.removePin);
   else if (t.dataset.key) pressKey(t.dataset.key);
   else if ('pinOk' in t.dataset) submitPin();
@@ -1028,6 +1041,7 @@ select.inline { border: none; background: transparent; color: var(--accent); fon
 .chips { display: flex; gap: 8px; }
 .chip { border: 1px solid #D1D5DB; background: var(--card); border-radius: 999px; padding: 6px 14px; font-size: 14px; color: var(--text); }
 .chip.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.chip.test { flex-shrink: 0; min-width: 92px; text-align: center; }
 .time { font-size: 13px; color: var(--faint); white-space: nowrap; }
 
 /* Tab bar / sidebar */
