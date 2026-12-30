@@ -1,0 +1,6 @@
+# What the tests need. The versions belong together: update them together.
+pytest-homeassistant-custom-component==0.13.375  # brings Home Assistant 2026.10.4
+habluetooth==7.1.2
+home-assistant-frontend==20260930.5
+pyatv==0.18.0
+srptools<2

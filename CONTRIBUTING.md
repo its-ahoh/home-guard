@@ -20,7 +20,7 @@ Issues are public. Leave out your address, names, PINs, tokens and pictures of y
 4. Add or change a test when you change what the integration does. Then run all tests, with Python 3.14.2 or newer:
 
    ```bash
-   pip install pytest-homeassistant-custom-component pyatv==0.18.0 "srptools<2" home-assistant-frontend
+   pip install -r tests/requirements.txt
    pytest
    ```
 
