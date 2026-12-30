@@ -36,19 +36,16 @@ cloud service or a subscription.
 
 ## Install
 
-1. Click this button. It opens Home Guard in the Marketplace of your Home Assistant:
+1. In Home Assistant, go to Settings > **Marketplace** and search for **Home Guard**. Or click this button:
 
    [![Open Home Guard in the Marketplace](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=its-ahoh&repository=home-guard&category=integration)
-
-   Or go to Settings > **Marketplace** > **Add from link**, and enter `its-ahoh/home-guard`. Home Assistant asks you to
-   connect a GitHub account first, because Home Guard is not in its catalog yet.
 2. Choose **Install**. Restart Home Assistant if it asks for it.
 3. Settings > Devices & services > Add integration > **Home Guard**.
 4. Open **Home Guard** in the sidebar and name your home. Under Settings, test the speakers and phones, and set up Apple
    Home. The code for the Home app is in the "HomeKit Pairing" notification of Home Assistant.
 
-The Marketplace is part of Home Assistant 2026.11 and newer. On 2026.10, use [HACS](https://hacs.xyz) > **Custom
-repositories** instead, with the type **Integration**.
+The Marketplace is part of Home Assistant 2026.11 and newer. On 2026.10, search for **Home
+Guard** in [HACS](https://hacs.xyz) instead.
 
 By hand: copy `custom_components/home_guard` into the `custom_components` folder next to Home Assistant's
 `configuration.yaml`, restart, and go on with step 3.
