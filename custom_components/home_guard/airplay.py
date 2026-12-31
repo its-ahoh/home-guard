@@ -31,7 +31,6 @@ _LOGGER = logging.getLogger(__name__)
 
 SOUNDS_DIR = Path(__file__).parent / "sounds"
 
-LOOP_SECONDS = 40
 # A countdown is sent in parts of at most this long, and goes on for a while in case the siren is late
 PART_SECONDS = 120
 EXTRA_SECONDS = 20
@@ -68,6 +67,7 @@ class FoundSpeaker:
     id: str
     name: str
     homepod: bool
+    platform: str = ""  # for a media player: the integration it comes from
 
 
 class SpeakerError(Exception):
@@ -120,16 +120,24 @@ def countdown_part(order: Order, now: float) -> bytes:
     return chime.countdown(SOUNDS_DIR / f"notes-{name}.wav", chime.GAPS[name], order.seconds, begin, seconds)
 
 
+async def _nothing() -> None:
+    pass
+
+
 class Speaker:
     """One HomePod or AirPlay speaker."""
 
-    def __init__(self, id: str, scan: Scan) -> None:
+    loop_seconds = 40  # the siren is sent in parts of this length
+
+    def __init__(self, id: str, scan: Scan | None) -> None:
         self.id = id
         self._scan = scan
         self.config: BaseConfig | None = None  # its address and services, from the last search
         self._storage = MemoryStorage()
         self.before: float | None = None  # its own volume, in decibels. None: not known
         self.changed = False
+        # Saves `before`, for a speaker that finds it out only while it plays
+        self.learned: Callable[[], Awaitable[None]] = _nothing
 
     async def find(self) -> None:
         if self.config:
@@ -159,6 +167,9 @@ class Speaker:
         finally:
             connection.close()
         return info.get("initialVolume")
+
+    async def tells_volume(self) -> bool:
+        return await self.volume() is not None
 
     async def play(self, percent: float, sound: bytes) -> None:
         device = await self._connect()
@@ -191,6 +202,9 @@ class Speaker:
             except Exception as err:  # noqa: BLE001 - whatever it is, the next try may work
                 _LOGGER.debug("Speaker %s did not take its volume back: %s", self.id, reason(err))
                 await asyncio.sleep(0.5)
+
+    async def rest(self) -> None:
+        """After the last sound, when its volume is back."""
 
 
 class Player:
@@ -234,7 +248,12 @@ class Player:
 
     def _speaker(self, id: str) -> Speaker:
         if id not in self._speakers:
-            self._speakers[id] = self._make_speaker(id, self._scan)
+            speaker = self._speakers[id] = self._make_speaker(id, self._scan)
+
+            async def learned() -> None:
+                await self._keep({**self._kept, id: speaker.before})
+
+            speaker.learned = learned
         return self._speakers[id]
 
     def recover(self, volumes: Mapping[str, float | None]) -> None:
@@ -256,7 +275,7 @@ class Player:
         try:
             async with asyncio.timeout(READ_SECONDS):
                 await speaker.find()
-                return await speaker.volume() is not None
+                return await speaker.tells_volume()
         except Exception as err:  # noqa: BLE001
             _LOGGER.debug("Speaker %s does not tell its volume: %s", id, reason(err))
             return False
@@ -315,12 +334,15 @@ class Player:
         self._unread = {s.id for s in speakers if not s.changed}
         self._all_read = asyncio.Event()
         loop = asyncio.get_running_loop()
-        sound = None
-        if once:
-            sound = await loop.run_in_executor(None, test_sound, order.sound)
-        elif not order.ends_at:
-            sound = await loop.run_in_executor(None, looped, SOUNDS_DIR / f"{order.sound}.wav", LOOP_SECONDS)
-        self._tasks = [asyncio.create_task(self._keep_playing(s, order, sound, once)) for s in speakers]
+        sounds: dict[float, bytes] = {}
+        for seconds in {s.loop_seconds for s in speakers}:
+            if once:
+                sounds[seconds] = await loop.run_in_executor(None, test_sound, order.sound)
+            elif not order.ends_at:
+                sounds[seconds] = await loop.run_in_executor(None, looped, SOUNDS_DIR / f"{order.sound}.wav", seconds)
+        self._tasks = [
+            asyncio.create_task(self._keep_playing(s, order, sounds.get(s.loop_seconds), once)) for s in speakers
+        ]
         return self._tasks
 
     async def _keep_playing(self, speaker: Speaker, order: Order, sound: bytes | None, once: bool) -> None:
@@ -406,6 +428,7 @@ class Player:
         except TimeoutError:
             _LOGGER.warning("Could not put the volume of the speakers back yet")
         self._restored_at = asyncio.get_running_loop().time()
+        await asyncio.gather(*(s.rest() for s in self._speakers.values()))
         await self._keep({s.id: s.before for s in self._speakers.values() if s.changed})
 
 

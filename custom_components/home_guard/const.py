@@ -1,6 +1,7 @@
 """Names and default settings."""
 
 DOMAIN = "home_guard"
+STATIC_URL = f"/{DOMAIN}_static"
 PANEL_URL = "home-guard"
 
 # Settings, kept in the options of the config entry

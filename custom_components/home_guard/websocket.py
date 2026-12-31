@@ -11,8 +11,10 @@ from typing import Any
 import probatio
 
 from homeassistant.components import websocket_api
+from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.loader import Integration, async_get_integrations
 
 from . import apple_home, phones
 from .airplay import FoundSpeaker
@@ -33,6 +35,7 @@ from .const import (
 )
 from .guard import SIGNAL_CHANGED, SIGNAL_HISTORY, SIGNAL_STOPPED, Guard
 from .people import OWNER, ROLES, Refused, clean_name
+from .speakers import players
 
 type Connection = websocket_api.ActiveConnection
 type Handler = Callable[[HomeAssistant, Guard, Connection, dict[str, Any]], Awaitable[Any]]
@@ -226,6 +229,7 @@ async def speakers(hass: HomeAssistant, guard: Guard, connection: Connection, ms
         found = await guard.search_speakers()
     except Exception as err:
         raise Refused("Could not search for speakers") from err
+    found = found | {id for id in players(hass) if (state := hass.states.get(id)) and state.state != STATE_UNAVAILABLE}
     on = guard.speakers_on()
     asked = [id for id in on if id in found]
     tells = dict(zip(asked, await asyncio.gather(*map(guard.player.tells_volume, asked)), strict=True))
@@ -237,12 +241,15 @@ async def speakers(hass: HomeAssistant, guard: Guard, connection: Connection, ms
             "name": s.name,
             "on": s.id in on,
             "found": s.id in found,
+            "via": names.get(s.platform, ""),
             # Not known for one that is off or wasn't found
             "tellsVolume": tells.get(s.id),
             "normalVolume": volumes.get(s.id),
         }
 
-    known = sorted(guard.speakers.values(), key=lambda s: s.name)
+    known = sorted(guard.known_speakers().values(), key=lambda s: s.name)
+    integrations = await async_get_integrations(hass, {s.platform for s in known if s.platform})
+    names = {domain: i.name for domain, i in integrations.items() if isinstance(i, Integration)}
     return [view(s) for s in known if s.id in found or s.id in on]
 
 

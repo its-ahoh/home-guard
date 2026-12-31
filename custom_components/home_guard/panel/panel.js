@@ -781,7 +781,7 @@ function settingsPage(r) {
     const page = (rows) => `${back}<h1>Siren and speakers</h1><div class="card">${rows}</div>
       <div class="section-label">Sound</div><div class="card">${soundRow('countdown', st)}${soundRow('alarm', st)}</div>
       <div class="section-label">Volume</div><div class="card">${volumeRow('countdown', SOUND_TITLES.countdown, st.volumes.countdown)}${volumeRow('alarm', SOUND_TITLES.alarm, st.volumes.alarm)}</div>
-      <span class="hint">For all speakers. Test plays a short countdown, a bit louder. Afterwards, each speaker gets back the volume it had.</span>`;
+      <span class="hint">For all speakers. Test plays two chimes, a bit louder. Afterwards, each speaker gets back the volume it had.</span>`;
     if (!app.speakers) loadList('speakers');
     const { list, error } = app.speakers;
     if (error) return page(note(error));
@@ -789,7 +789,7 @@ function settingsPage(r) {
     const rows = list
       .map((s) => {
         const test = app.speakerTests[s.id];
-        const sub = testProblem(test) || (s.found ? '' : 'Not found on the network');
+        const sub = testProblem(test) || (s.found ? s.via : 'Not found');
         return `<div class="row"><span class="grow"><span class="title">${esc(s.name)}</span>${sub ? `<span class="sub">${esc(sub)}</span>` : ''}</span>
           ${s.on ? testButton('speaker', s.id, test, 'Playing…', 'Played') : ''}
           <input type="checkbox" class="switch" data-speaker="${esc(s.id)}" aria-label="${esc(s.name)}" ${s.on ? 'checked' : ''}></div>${s.on && s.tellsVolume === false ? normalVolumeRow(s) : ''}`;

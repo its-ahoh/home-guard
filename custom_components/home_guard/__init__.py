@@ -1,4 +1,4 @@
-"""Home Guard: a home alarm for the doors and windows in Home Assistant, with a siren on HomePods."""
+"""Home Guard: a home alarm for the doors and windows in Home Assistant, with a siren on HomePods and other speakers."""
 
 from __future__ import annotations
 
@@ -14,14 +14,14 @@ from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 
 from .airplay import SOUNDS_DIR
-from .const import DOMAIN, PANEL_URL
+from .const import DOMAIN, PANEL_URL, STATIC_URL
 from .guard import Guard, HomeGuardConfigEntry
+from .speakers import SoundView
 from .websocket import COMMANDS
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 PLATFORMS = [Platform.ALARM_CONTROL_PANEL, Platform.BINARY_SENSOR]
 PANEL_DIR = Path(__file__).parent / "panel"
-STATIC_URL = f"/{DOMAIN}_static"
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
@@ -31,6 +31,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             StaticPathConfig(f"{STATIC_URL}/sounds", str(SOUNDS_DIR), True),
         ]
     )
+    hass.http.register_view(SoundView())
     for command in COMMANDS:
         websocket_api.async_register_command(hass, command)
     return True

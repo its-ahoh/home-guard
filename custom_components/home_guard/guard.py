@@ -24,7 +24,7 @@ from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.storage import Store
 
 from . import phones
-from .airplay import FoundSpeaker, Order, Player, SpeakerError, Volumes, speakers_from
+from .airplay import FoundSpeaker, Order, Player, Scan, Speaker, SpeakerError, Volumes, speakers_from
 from .alarm import ARMED, AWAY, COUNTDOWN, DISARMED, HOME, TRIGGERED, Alarm, AlarmError, Snapshot
 from .const import (
     CONF_ALARM_SOUND,
@@ -47,6 +47,7 @@ from .const import (
     TEST_LOUDER,
 )
 from .people import SHARED, People, Refused
+from .speakers import MediaPlayer, is_player, players
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -80,9 +81,9 @@ class Guard:
         self._history_store: Store[list[dict[str, Any]]] = Store(hass, 1, f"{DOMAIN}.history", private=True)
         # A file of its own: it is written just before a speaker gets another volume
         self._volumes: Store[Volumes] = Store(hass, 1, f"{DOMAIN}.volumes", private=True)
-        self.player = Player(self._scan, self._volumes.async_save, self._normal_volume)
+        self.player = Player(self._scan, self._volumes.async_save, self._normal_volume, self._make_speaker)
         self._store: Store[dict[str, Any]] = Store(hass, 1, DOMAIN, private=True)
-        # Speakers seen before, so the siren doesn't have to wait for a search
+        # AirPlay speakers seen before, so the siren doesn't have to wait for a search
         self.speakers: dict[str, FoundSpeaker] = {}
         # Whether each sensor responds. One that is gone stays here, as not responding.
         self.sensors: dict[str, bool] = {}
@@ -225,7 +226,8 @@ class Guard:
         self.change_settings(**{key: {**self.settings[key], sensor: watch}})
 
     def set_speaker(self, id: str, on: bool) -> None:
-        if not (speaker := self.speakers.get(id)):
+        speaker = self.known_speakers().get(id)
+        if not speaker:
             raise Refused("Unknown speaker")
         key, listed = (CONF_SPEAKERS_OFF, not on) if speaker.homepod else (CONF_SPEAKERS_ON, on)
         others = [s for s in self.settings[key] if s != id]
@@ -233,7 +235,7 @@ class Guard:
 
     def set_speaker_volume(self, id: str, volume: int | None) -> None:
         """The normal volume of a speaker that doesn't tell it. None: leave it as the sound left it."""
-        if id not in self.speakers:
+        if id not in self.known_speakers():
             raise Refused("Unknown speaker")
         others = {s: v for s, v in self.settings[CONF_SPEAKER_VOLUMES].items() if s != id}
         self.change_settings(**{CONF_SPEAKER_VOLUMES: others if volume is None else {**others, id: volume}})
@@ -281,7 +283,17 @@ class Guard:
     def speakers_on(self) -> tuple[str, ...]:
         """HomePods are used unless switched off; other speakers only when switched on."""
         off, on = self.settings[CONF_SPEAKERS_OFF], self.settings[CONF_SPEAKERS_ON]
-        return tuple(sorted(s.id for s in self.speakers.values() if (s.id not in off if s.homepod else s.id in on)))
+        airplay = [s.id for s in self.speakers.values() if (s.id not in off if s.homepod else s.id in on)]
+        # Just after a start, a media player may not be there yet. The siren tries it again and again.
+        return tuple(sorted([*airplay, *filter(is_player, on)]))
+
+    def known_speakers(self) -> dict[str, FoundSpeaker]:
+        """AirPlay speakers, media players, and chosen media players that are gone."""
+        gone = {id: FoundSpeaker(id, id, False) for id in self.settings[CONF_SPEAKERS_ON] if is_player(id)}
+        return {**self.speakers, **gone, **players(self.hass)}
+
+    def _make_speaker(self, id: str, scan: Scan) -> Speaker:
+        return MediaPlayer(self.hass, id) if is_player(id) else Speaker(id, scan)
 
     async def test_speaker(self, id: str) -> None:
         """Plays a few chimes, a bit louder than a real countdown."""
