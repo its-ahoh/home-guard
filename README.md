@@ -4,6 +4,8 @@ A home alarm for [Home Assistant](https://www.home-assistant.io). It watches you
 sounds a siren on your HomePods and other speakers, and appears in Apple Home as a security system. It runs in your own home, without a
 cloud service or a subscription.
 
+https://github.com/user-attachments/assets/8d369b2d-1a46-4d1a-9d59-9c00706f4621
+
 <p>
   <img src="docs/armed.png" width="19%" alt="Armed, with buttons for Disarm, Home and Away">
   <img src="docs/countdown.png" width="19%" alt="A door opened: 25 seconds until the alarm">
