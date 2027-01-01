@@ -1,6 +1,7 @@
 """Names and default settings."""
 
 DOMAIN = "home_guard"
+STATIC_URL = f"/{DOMAIN}_static"
 PANEL_URL = "home-guard"
 
 # Settings, kept in the options of the config entry
@@ -12,6 +13,7 @@ CONF_SENSORS_HOME = "sensors_home"  # sensor: on or off, for those that differ f
 CONF_SENSORS_AWAY = "sensors_away"
 CONF_SPEAKERS_OFF = "speakers_off"
 CONF_SPEAKERS_ON = "speakers_on"
+CONF_SPEAKER_WAYS = "speaker_ways"  # AirPlay speaker: its media player, when that was chosen to play
 CONF_SPEAKER_VOLUMES = "speaker_volumes"  # speaker: its normal volume, for one that does not tell it
 CONF_PHONES_OFF = "phones_off"
 CONF_COUNTDOWN_SOUND = "countdown_sound"
@@ -53,6 +55,7 @@ DEFAULTS = {
     CONF_SENSORS_AWAY: {},
     CONF_SPEAKERS_OFF: [],
     CONF_SPEAKERS_ON: [],
+    CONF_SPEAKER_WAYS: {},
     CONF_SPEAKER_VOLUMES: {},
     CONF_PHONES_OFF: [],
     CONF_COUNTDOWN_SOUND: "bells",

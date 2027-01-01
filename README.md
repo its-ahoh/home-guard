@@ -1,7 +1,7 @@
 # Home Guard
 
 A home alarm for [Home Assistant](https://www.home-assistant.io). It watches your doors, windows and movement sensors,
-sounds a siren on your HomePods, and appears in Apple Home as a security system. It runs in your own home, without a
+sounds a siren on your HomePods and other speakers, and appears in Apple Home as a security system. It runs in your own home, without a
 cloud service or a subscription.
 
 <p>
@@ -30,9 +30,40 @@ cloud service or a subscription.
 ## What you need
 
 - Home Assistant 2026.10 or newer, with your sensors in it
-- For the siren: a HomePod or another AirPlay speaker
+- For the siren: a HomePod or another speaker, see [What works with it](#what-works-with-it)
 - For phone alerts: the Home Assistant app
 - For Apple Home: an iPhone or iPad, and a home hub (HomePod or Apple TV) for use away from home
+
+## What works with it
+
+| Siren and chime on | | |
+| --- | --- | --- |
+| HomePod | ✅ Works | On from the start |
+| Other AirPlay speakers | 🟡 Not tested yet | |
+| Google Home, Nest and Chromecast | 🟡 Not tested yet | With the Google Cast integration of Home Assistant |
+| Sonos, DLNA, TVs and other media players of Home Assistant | 🟡 Not tested yet | If they can play a sound file |
+| Amazon Echo | ❌ Not yet | It usually can't play a sound of its own choice |
+
+| Arm and disarm from | | |
+| --- | --- | --- |
+| Its page in Home Assistant, on a phone, tablet or computer | ✅ Works | |
+| Apple Home and Siri | ✅ Works | Set it up under Settings > Apple Home |
+| Google Home | 🟡 Not tested yet | [Set it up](#google-home) through Home Assistant |
+
+**Do you have one of the 🟡 ones? Please [tell us](https://github.com/its-ahoh/home-guard/issues) whether it works**, with the
+brand and model. Problems are just as welcome.
+
+Good to know about speakers:
+
+- Switch them on under Settings > Siren and speakers, and press Test.
+- A speaker that can play in two ways, such as a Sonos with AirPlay, is listed once. It uses AirPlay, unless you choose the
+  other way under it. Not every integration tells enough to see that it is the same speaker. Then it is listed twice:
+  switch on only one of the two.
+- A speaker that isn't AirPlay fetches the sound from Home Assistant, so it has to reach the address under Settings >
+  System > Network.
+- Groups made in Home Assistant aren't listed, as they can't give each speaker its own volume back. Switch on the
+  speakers in them instead.
+- Music that was playing doesn't start again after a sound.
 
 ## Install
 
@@ -65,6 +96,17 @@ People sign in with their Home Assistant account. Each account has a role, check
 - Phone alerts go to phones with the Home Assistant app. They name the door and have a Disarm button. Away from home, the
   page and that button need remote access to Home Assistant.
 - The Home app and automations of Home Assistant arm and disarm without a PIN.
+
+## Google Home
+
+Home Assistant can show Home Guard in the Google Home app. We haven't tested this with a real one yet.
+
+1. Connect Home Assistant to [Google Assistant](https://www.home-assistant.io/integrations/google_assistant/), and expose
+   the alarm of Home Guard.
+2. Set a PIN there with 4 to 8 digits (`secure_devices_pin`). Google asks for it when you disarm.
+3. Add the same PIN in Home Guard under Settings > PINs. Without it, Home Guard can refuse to disarm.
+
+Google doesn't ask for a PIN when you arm.
 
 ## Folders
 

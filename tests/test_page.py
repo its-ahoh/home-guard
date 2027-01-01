@@ -362,3 +362,17 @@ async def test_an_open_page_can_tell_that_it_is_old(hass, entry, owner):
     version = msg["event"]["state"]["pageVersion"]
     assert version
     assert hass.data["frontend_panels"]["home-guard"].config["_panel_custom"]["module_url"].endswith(f"?v={version}")
+
+
+async def test_a_media_player_can_be_a_speaker(hass, entry, owner):
+    nest = "media_player.nest"
+    hass.states.async_set(nest, "off", {"friendly_name": "Nest", "supported_features": 512})
+    with patch.object(entry.runtime_data, "search_speakers", AsyncMock(return_value={"pod"})):
+        assert await owner.ask("speaker", item=nest, on=True) is None
+        with patch.object(entry.runtime_data.player, "tells_volume", AsyncMock(return_value=True)):
+            views = {s["id"]: s for s in await owner.ask("speakers")}
+        assert (views[nest]["name"], views[nest]["on"], views[nest]["found"]) == ("Nest", True, True)
+        assert views["pod"]["via"] == ""
+        hass.states.async_set(nest, "unavailable")
+        views = {s["id"]: s for s in await owner.ask("speakers")}
+        assert (views[nest]["on"], views[nest]["found"]) == (True, False)
