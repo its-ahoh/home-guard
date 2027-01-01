@@ -55,7 +55,10 @@ brand and model. Problems are just as welcome.
 
 Good to know about speakers:
 
-- Switch them on under Settings > Siren and speakers, and press Test. If one is listed twice, choose only one of the two.
+- Switch them on under Settings > Siren and speakers, and press Test.
+- A speaker that can play in two ways, such as a Sonos with AirPlay, is listed once. It uses AirPlay, unless you choose the
+  other way under it. Not every integration tells enough to see that it is the same speaker. Then it is listed twice:
+  switch on only one of the two.
 - A speaker that isn't AirPlay fetches the sound from Home Assistant, so it has to reach the address under Settings >
   System > Network.
 - Groups made in Home Assistant aren't listed, as they can't give each speaker its own volume back. Switch on the

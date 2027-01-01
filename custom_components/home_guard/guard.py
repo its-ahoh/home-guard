@@ -24,7 +24,7 @@ from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.storage import Store
 
 from . import phones
-from .airplay import FoundSpeaker, Order, Player, Scan, Speaker, SpeakerError, Volumes, speakers_from
+from .airplay import FoundSpeaker, Order, Player, Scan, Speaker, SpeakerError, Volumes, mac, macs_from, speaker_id, speakers_from
 from .alarm import ARMED, AWAY, COUNTDOWN, DISARMED, HOME, TRIGGERED, Alarm, AlarmError, Snapshot
 from .const import (
     CONF_ALARM_SOUND,
@@ -40,6 +40,7 @@ from .const import (
     CONF_SPEAKERS_OFF,
     CONF_SPEAKERS_ON,
     CONF_SPEAKER_VOLUMES,
+    CONF_SPEAKER_WAYS,
     DEFAULTS,
     DOMAIN,
     DOOR,
@@ -47,7 +48,7 @@ from .const import (
     TEST_LOUDER,
 )
 from .people import SHARED, People, Refused
-from .speakers import MediaPlayer, is_player, players
+from .speakers import MediaPlayer, is_player, macs, players
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -86,6 +87,7 @@ class Guard:
         self._store: Store[dict[str, Any]] = Store(hass, 1, DOMAIN, private=True)
         # AirPlay speakers seen before, so the siren doesn't have to wait for a search
         self.speakers: dict[str, FoundSpeaker] = {}
+        self.macs: dict[str, list[str]] = {}  # of those speakers
         # Whether each sensor responds. One that is gone stays here, as not responding.
         self.sensors: dict[str, bool] = {}
         self.kinds: dict[str, str] = {}
@@ -98,6 +100,7 @@ class Guard:
         saved = await self._store.async_load() or {}
         self.alarm.snapshot = Snapshot.from_dict(saved.get("alarm", {}))
         self.speakers = {s["id"]: FoundSpeaker(**s) for s in saved.get("speakers", [])}
+        self.macs = saved.get("macs", {})
         self.sensors = dict.fromkeys(saved.get("sensors", []), False)
         self.kinds = saved.get("kinds", {})
         self.people.roles = saved.get("roles", {})
@@ -232,19 +235,43 @@ class Guard:
         self.change_settings(**{key: {**self.settings[key], sensor: watch}})
 
     def set_speaker(self, id: str, on: bool) -> None:
-        speaker = self.known_speakers().get(id)
-        if not speaker:
+        if id not in self.known_speakers():
             raise Refused("Unknown speaker")
-        key, listed = (CONF_SPEAKERS_OFF, not on) if speaker.homepod else (CONF_SPEAKERS_ON, on)
-        others = [s for s in self.settings[key] if s != id]
-        self.change_settings(**{key: [*others, id] if listed else others})
+        self.change_settings(**self._switched(id, self.way(id) if on else None))
+
+    def set_speaker_way(self, id: str, way: str) -> None:
+        """Chooses how a speaker plays that can do it in two ways: with AirPlay or as a media player."""
+        if (player := self.ways().get(id)) is None or way not in (id, player):
+            raise Refused("Unknown speaker")
+        if self.alarm.snapshot.state in (COUNTDOWN, TRIGGERED):
+            raise Refused("Disarm first")  # the new way would take the siren's volume for the speaker's own
+        others = {s: w for s, w in self.settings[CONF_SPEAKER_WAYS].items() if s != id}
+        changes: dict[str, Any] = {CONF_SPEAKER_WAYS: others if way == id else {**others, id: way}}
+        if self.way(id) in self.speakers_on():
+            changes |= self._switched(id, way)
+        self.change_settings(**changes)
+
+    def _switched(self, id: str, way: str | None) -> dict[str, Any]:
+        """The settings with only this way of the speaker on. None: it is off."""
+        known = self.known_speakers()
+        off, on = [*self.settings[CONF_SPEAKERS_OFF]], [*self.settings[CONF_SPEAKERS_ON]]
+        for each in self._both(id):
+            listed, in_list = (off, each != way) if known[each].homepod else (on, each == way)
+            if each in listed:
+                listed.remove(each)
+            if in_list:
+                listed.append(each)
+        return {CONF_SPEAKERS_OFF: off, CONF_SPEAKERS_ON: on}
 
     def set_speaker_volume(self, id: str, volume: int | None) -> None:
         """The normal volume of a speaker that doesn't tell it. None: leave it as the sound left it."""
         if id not in self.known_speakers():
             raise Refused("Unknown speaker")
-        others = {s: v for s, v in self.settings[CONF_SPEAKER_VOLUMES].items() if s != id}
-        self.change_settings(**{CONF_SPEAKER_VOLUMES: others if volume is None else {**others, id: volume}})
+        both = self._both(id)
+        volumes = {s: v for s, v in self.settings[CONF_SPEAKER_VOLUMES].items() if s not in both}
+        if volume is not None:
+            volumes |= dict.fromkeys(both, volume)
+        self.change_settings(**{CONF_SPEAKER_VOLUMES: volumes})
 
     def _normal_volume(self, id: str) -> int | None:
         return self.settings[CONF_SPEAKER_VOLUMES].get(id)
@@ -289,9 +316,39 @@ class Guard:
     def speakers_on(self) -> tuple[str, ...]:
         """HomePods are used unless switched off; other speakers only when switched on."""
         off, on = self.settings[CONF_SPEAKERS_OFF], self.settings[CONF_SPEAKERS_ON]
-        airplay = [s.id for s in self.speakers.values() if (s.id not in off if s.homepod else s.id in on)]
+        chosen = {s.id for s in self.speakers.values() if (s.id not in off if s.homepod else s.id in on)}
         # Just after a start, a media player may not be there yet. The siren tries it again and again.
-        return tuple(sorted([*airplay, *filter(is_player, on)]))
+        chosen.update(filter(is_player, on))
+        # Never both ways at once: they would interrupt each other
+        return tuple(sorted(chosen - {player for id, player in self.ways().items() if id in chosen}))
+
+    def ways(self) -> dict[str, str]:
+        """AirPlay speakers that Home Assistant also has as a media player, with that one's id.
+
+        Only the MAC address tells it for sure. Two speakers in a room can have the same name, and then both have to play.
+        """
+        found: dict[str, list[str]] = {}
+        for player in players(self.hass):
+            addresses = macs(self.hass, player)
+            same = [id for id in self.speakers if addresses and addresses & {mac(id), *self.macs.get(id, [])}]
+            if len(same) == 1:
+                found.setdefault(same[0], []).append(player)
+        # More than one, such as the zones of an amplifier: nobody knows which one it is
+        return {id: same[0] for id, same in found.items() if len(same) == 1}
+
+    def way(self, id: str) -> str:
+        """The id with which this speaker plays: its own, or that of its media player."""
+        if (player := self.ways().get(id)) is None:
+            return id
+        on = self.speakers_on()
+        if id in on or player in on:
+            return player if player in on else id
+        return player if self.settings[CONF_SPEAKER_WAYS].get(id) == player else id
+
+    def _both(self, id: str) -> tuple[str, ...]:
+        """Every id of this speaker."""
+        player = self.ways().get(id)
+        return (id, player) if player else (id,)
 
     def known_speakers(self) -> dict[str, FoundSpeaker]:
         """AirPlay speakers, media players, and chosen media players that are gone."""
@@ -303,6 +360,7 @@ class Guard:
 
     async def test_speaker(self, id: str) -> None:
         """Plays a few chimes, a bit louder than a real countdown."""
+        id = self.way(id)
         if id not in self.speakers_on():
             raise Refused("Switch the speaker on first")
         volume = min(100, self.settings[CONF_COUNTDOWN_VOLUME] + TEST_LOUDER)
@@ -321,8 +379,14 @@ class Guard:
         # A search doesn't always hear what kind of speaker it is, so a HomePod stays a HomePod
         homepods = {s.id for s in self.speakers.values() if s.homepod}
         speakers = {s.id: replace(s, homepod=s.homepod or s.id in homepods) for s in speakers_from(found)}
-        if speakers.items() - self.speakers.items():
+        addresses = {id: set(self.macs.get(id, [])) for id in speakers}
+        for config in found:
+            if (id := speaker_id(config)) in addresses:
+                addresses[id] |= macs_from(config)
+        new_macs = self.macs | {id: sorted(a) for id, a in addresses.items() if a}
+        if speakers.items() - self.speakers.items() or new_macs != self.macs:
             self.speakers |= speakers
+            self.macs = new_macs
             self._changed()
         return set(speakers)
 
@@ -447,6 +511,7 @@ class Guard:
             "pins": self.people.pins,
             "sensors": sorted(self.sensors),
             "kinds": self.kinds,
+            "macs": self.macs,
             "speakers": [{"id": s.id, "name": s.name, "homepod": s.homepod} for s in self.speakers.values()],
         }
 

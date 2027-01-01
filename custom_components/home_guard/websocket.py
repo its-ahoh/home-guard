@@ -35,7 +35,7 @@ from .const import (
 )
 from .guard import SIGNAL_CHANGED, SIGNAL_HISTORY, SIGNAL_STOPPED, Guard
 from .people import OWNER, ROLES, Refused, clean_name
-from .speakers import players
+from .speakers import is_player, players
 
 type Connection = websocket_api.ActiveConnection
 type Handler = Callable[[HomeAssistant, Guard, Connection, dict[str, Any]], Awaitable[Any]]
@@ -234,28 +234,46 @@ async def speakers(hass: HomeAssistant, guard: Guard, connection: Connection, ms
     asked = [id for id in on if id in found]
     tells = dict(zip(asked, await asyncio.gather(*map(guard.player.tells_volume, asked)), strict=True))
     volumes = guard.settings[CONF_SPEAKER_VOLUMES]
+    ways = guard.ways()
 
     def view(s: FoundSpeaker) -> dict[str, Any]:
+        way = guard.way(s.id)  # the one that plays, for a speaker that has two
+        other = ways.get(s.id)
         return {
             "id": s.id,
             "name": s.name,
-            "on": s.id in on,
-            "found": s.id in found,
+            "on": way in on,
+            "found": way in found,
             "via": names.get(s.platform, ""),
+            "way": way,
+            "ways": [{"id": s.id, "name": "AirPlay"}, {"id": other, "name": via(other)}] if other else [],
+            # Perhaps the same speaker as another one in the list, but that isn't sure
+            "twin": other is None and (s.name.casefold(), not is_player(s.id)) in kinds,
             # Not known for one that is off or wasn't found
-            "tellsVolume": tells.get(s.id),
-            "normalVolume": volumes.get(s.id),
+            "tellsVolume": tells.get(way),
+            "normalVolume": volumes.get(way),
         }
 
-    known = sorted(guard.known_speakers().values(), key=lambda s: s.name)
-    integrations = await async_get_integrations(hass, {s.platform for s in known if s.platform})
+    def via(player: str) -> str:
+        return names.get(everything[player].platform, "") or "Home Assistant"
+
+    everything = guard.known_speakers()
+    known = sorted((s for s in everything.values() if s.id not in ways.values()), key=lambda s: s.name)
+    integrations = await async_get_integrations(hass, {s.platform for s in everything.values() if s.platform})
     names = {domain: i.name for domain, i in integrations.items() if isinstance(i, Integration)}
-    return [view(s) for s in known if s.id in found or s.id in on]
+    listed = [s for s in known if {s.id, ways.get(s.id)} & {*found, *on}]
+    kinds = {(s.name.casefold(), is_player(s.id)) for s in listed if s.id not in ways}
+    return [view(s) for s in listed]
 
 
 @command("speaker", SWITCH)
 async def speaker(hass: HomeAssistant, guard: Guard, connection: Connection, msg: dict[str, Any]) -> None:
     guard.set_speaker(msg["item"], msg["on"])
+
+
+@command("speaker/way", {**ITEM, probatio.Required("way"): str})
+async def speaker_way(hass: HomeAssistant, guard: Guard, connection: Connection, msg: dict[str, Any]) -> None:
+    guard.set_speaker_way(msg["item"], msg["way"])
 
 
 @command("speaker/volume", {probatio.Required("item"): str, probatio.Required("volume"): probatio.Any(None, VOLUME)})

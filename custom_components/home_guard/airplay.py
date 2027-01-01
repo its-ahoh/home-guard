@@ -12,6 +12,7 @@ from dataclasses import dataclass
 import io
 import logging
 from pathlib import Path
+import re
 import time
 from typing import Any
 import wave
@@ -78,6 +79,18 @@ def speaker_id(config: BaseConfig) -> str | None:
     """The id of RAOP, which every speaker here has. `config.identifier` depends on which services answered the search."""
     raop = config.get_service(Protocol.RAOP)
     return raop.identifier if raop else None
+
+
+def mac(text: str | None) -> str | None:
+    """A MAC address in one way of writing, or None when it isn't one."""
+    digits = re.sub("[:-]", "", text or "").lower()
+    return digits if re.fullmatch("[0-9a-f]{12}", digits) and int(digits, 16) else None
+
+
+def macs_from(config: BaseConfig) -> set[str]:
+    """What tells that this is the same speaker as one that Home Assistant has in another way."""
+    texts = (speaker_id(config), config.device_info.mac)
+    return {found for text in texts if (found := mac(text))}
 
 
 def speakers_from(found: Iterable[BaseConfig]) -> list[FoundSpeaker]:

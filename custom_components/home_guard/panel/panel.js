@@ -271,6 +271,17 @@ const setSpeaker = (item, on) =>
     if (app.speakers?.list) app.speakers.list = list;
   });
 
+const setWay = (item, way) =>
+  attempt(async () => {
+    try {
+      await api('speaker/way', { item, way });
+      delete app.speakerTests[item];
+    } finally {
+      const list = await api('speakers'); // the other way may not tell its volume
+      if (app.speakers?.list) app.speakers.list = list;
+    }
+  });
+
 const setNormalVolume = (item, volume) =>
   attempt(async () => {
     await api('speaker/volume', { item, volume });
@@ -701,6 +712,12 @@ function volumeRow(sound, title, value) {
     <input type="range" min="5" max="100" step="5" value="${value}" data-volume="${sound}" aria-label="${title} volume"></span></label>`;
 }
 
+/** For a speaker that can play in two ways. Only the chosen one is used. */
+function wayRow(s) {
+  return `<label class="row under"><span class="grow"><span class="title">Plays with</span><span class="sub">If Test makes no sound, choose the other one</span></span>
+    <select class="inline" data-way="${esc(s.id)}">${s.ways.map((w) => `<option value="${esc(w.id)}" ${w.id === s.way ? 'selected' : ''}>${esc(w.name)}</option>`).join('')}</select></label>`;
+}
+
 /** For a speaker that doesn't tell its volume, so it can't be put back by itself. */
 function normalVolumeRow(s) {
   const choices = Array.from({ length: 20 }, (_, i) => (i + 1) * 5);
@@ -789,10 +806,12 @@ function settingsPage(r) {
     const rows = list
       .map((s) => {
         const test = app.speakerTests[s.id];
-        const sub = testProblem(test) || (s.found ? s.via : 'Not found');
-        return `<div class="row"><span class="grow"><span class="title">${esc(s.name)}</span>${sub ? `<span class="sub">${esc(sub)}</span>` : ''}</span>
+        const via = s.ways.length ? s.ways.map((w) => w.name).join(' or ') : s.via;
+        const sub = testProblem(test) || (s.found ? via : 'Not found');
+        const twin = s.twin ? '<span class="sub">Another one has this name. If it is the same speaker, switch on only one.</span>' : '';
+        return `<div class="row"><span class="grow"><span class="title">${esc(s.name)}</span>${sub ? `<span class="sub">${esc(sub)}</span>` : ''}${twin}</span>
           ${s.on ? testButton('speaker', s.id, test, 'Playing…', 'Played') : ''}
-          <input type="checkbox" class="switch" data-speaker="${esc(s.id)}" aria-label="${esc(s.name)}" ${s.on ? 'checked' : ''}></div>${s.on && s.tellsVolume === false ? normalVolumeRow(s) : ''}`;
+          <input type="checkbox" class="switch" data-speaker="${esc(s.id)}" aria-label="${esc(s.name)}" ${s.on ? 'checked' : ''}></div>${s.on && s.ways.length ? wayRow(s) : ''}${s.on && s.tellsVolume === false ? normalVolumeRow(s) : ''}`;
       })
       .join('');
     return page(rows || note('No speakers found'));
@@ -940,11 +959,12 @@ $app.addEventListener('keydown', (e) => {
 });
 
 $app.addEventListener('change', (e) => {
-  const { timing, roleFor, speaker, phone, volume, normalVolume } = e.target.dataset;
+  const { timing, roleFor, speaker, phone, volume, normalVolume, way } = e.target.dataset;
   if (timing) saveSettings({ [timing === 'leaveSeconds' ? 'leave_seconds' : 'countdown_seconds']: Number(e.target.value) });
   if (roleFor) changeRole(roleFor, e.target.value);
   if (speaker) setSpeaker(speaker, e.target.checked);
   if (phone) setPhone(phone, e.target.checked);
+  if (way) setWay(way, e.target.value);
   if (normalVolume) setNormalVolume(normalVolume, e.target.value ? Number(e.target.value) : null);
   if (volume) saveSettings({ [`${volume}_volume`]: Number(e.target.value) });
 });

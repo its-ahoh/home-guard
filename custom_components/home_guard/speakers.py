@@ -36,10 +36,10 @@ from homeassistant.const import (
     STATE_UNAVAILABLE,
 )
 from homeassistant.core import HomeAssistant, State
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.util.hass_dict import HassKey
 
-from .airplay import FoundSpeaker, Speaker, decibels, reason
+from .airplay import FoundSpeaker, Speaker, decibels, mac, reason
 from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
@@ -112,6 +112,14 @@ def players(hass: HomeAssistant) -> dict[str, FoundSpeaker]:
             continue
         found[state.entity_id] = FoundSpeaker(state.entity_id, state.name, False, entry.platform if entry else "")
     return found
+
+
+def macs(hass: HomeAssistant, id: str) -> set[str]:
+    """The MAC addresses of this media player's device. Not every integration tells them."""
+    entry = er.async_get(hass).async_get(id)
+    device = dr.async_get(hass).async_get(entry.device_id) if entry and entry.device_id else None
+    connections = device.connections if device else set()
+    return {found for kind, text in connections if kind == dr.CONNECTION_NETWORK_MAC and (found := mac(text))}
 
 
 class MediaPlayer(Speaker):
