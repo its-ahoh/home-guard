@@ -36,12 +36,16 @@ cloud service or a subscription.
 
 ## What works with it
 
+**Only HomePods were tried for real.** We don't have a Google Nest, Sonos or any other brand of speaker. For those, only
+automatic tests with a pretend speaker were run, so they may not work. If you use one, press Test and listen before you
+rely on it.
+
 | Siren and chime on | | |
 | --- | --- | --- |
 | HomePod | ✅ Works | On from the start |
-| Other AirPlay speakers | 🟡 Not tested yet | |
-| Google Home, Nest and Chromecast | 🟡 Not tested yet | With the Google Cast integration of Home Assistant |
-| Sonos, DLNA, TVs and other media players of Home Assistant | 🟡 Not tested yet | If they can play a sound file |
+| Other AirPlay speakers | 🟡 Never tried on a real one | |
+| Google Home, Nest and Chromecast | 🟡 Never tried on a real one | With the Google Cast integration of Home Assistant |
+| Sonos, DLNA, TVs and other media players of Home Assistant | 🟡 Never tried on a real one | If they can play a sound file |
 | Amazon Echo | ❌ Not yet | It usually can't play a sound of its own choice |
 
 | Arm and disarm from | | |
