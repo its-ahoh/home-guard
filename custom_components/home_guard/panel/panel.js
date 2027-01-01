@@ -806,8 +806,7 @@ function settingsPage(r) {
     const rows = list
       .map((s) => {
         const test = app.speakerTests[s.id];
-        const via = s.ways.length ? s.ways.map((w) => w.name).join(' or ') : s.via;
-        const sub = testProblem(test) || (s.found ? via : 'Not found');
+        const sub = testProblem(test) || (s.found ? s.via : 'Not found');
         const twin = s.twin ? '<span class="sub">Another one has this name. If it is the same speaker, switch on only one.</span>' : '';
         return `<div class="row"><span class="grow"><span class="title">${esc(s.name)}</span>${sub ? `<span class="sub">${esc(sub)}</span>` : ''}${twin}</span>
           ${s.on ? testButton('speaker', s.id, test, 'Playing…', 'Played') : ''}
