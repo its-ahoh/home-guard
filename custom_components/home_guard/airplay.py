@@ -7,7 +7,7 @@ HomePods don't always send. Without that channel, the volume goes along with the
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
 import io
 import logging
@@ -262,6 +262,11 @@ class Player:
             speaker = self._speaker(id)
             speaker.before, speaker.changed = volume, True
         self._kept = dict(volumes)
+
+    @property
+    def waiting(self) -> Collection[str]:
+        """Speakers that don't have their own volume back."""
+        return self._kept.keys()
 
     async def restore_rest(self) -> None:
         """Tries again for speakers that still don't have their own volume back."""

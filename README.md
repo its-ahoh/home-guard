@@ -58,6 +58,8 @@ Good to know about speakers:
 - Switch them on under Settings > Siren and speakers, and press Test. If one is listed twice, choose only one of the two.
 - A speaker that isn't AirPlay fetches the sound from Home Assistant, so it has to reach the address under Settings >
   System > Network.
+- Groups made in Home Assistant aren't listed, as they can't give each speaker its own volume back. Switch on the
+  speakers in them instead.
 - Music that was playing doesn't start again after a sound.
 
 ## Install

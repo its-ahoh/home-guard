@@ -15,8 +15,8 @@ from pyatv.interface import BaseConfig
 
 from homeassistant.components import zeroconf
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import EVENT_HOMEASSISTANT_STOP, EVENT_STATE_CHANGED, STATE_OFF, STATE_ON
-from homeassistant.core import CALLBACK_TYPE, CoreState, Event, HomeAssistant, State, callback
+from homeassistant.const import EVENT_STATE_CHANGED, STATE_OFF, STATE_ON, STATE_UNAVAILABLE
+from homeassistant.core import CALLBACK_TYPE, CoreState, Event, HassJob, HomeAssistant, State, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_time_interval
@@ -77,6 +77,7 @@ class Guard:
         self.alarm = Alarm(Snapshot(), self._changed, self._happened, time.time, self._call_later)
         self.people = People(hass, self._changed)
         self.page_version = ""
+        self._stopped = False
         self.history: list[dict[str, Any]] = []  # newest last
         self._history_store: Store[list[dict[str, Any]]] = Store(hass, 1, f"{DOMAIN}.history", private=True)
         # A file of its own: it is written just before a speaker gets another volume
@@ -113,7 +114,11 @@ class Guard:
             self._read(state.entity_id, state)
         on_unload(async_at_started(self.hass, self._forget_removed))
         on_unload(self.entry.add_update_listener(self._settings_changed))
-        on_unload(self.hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, self._home_assistant_stops))
+        on_unload(
+            self.hass.bus.async_listen(EVENT_STATE_CHANGED, self._speaker_is_back, event_filter=self._is_waiting_speaker)
+        )
+        # Before the stop event: at that event, other integrations let go of their speakers
+        on_unload(self.hass.async_add_shutdown_job(HassJob(self.stop)))
         on_unload(self.hass.bus.async_listen("mobile_app_notification_action", self._notification_pressed))
         on_unload(async_track_time_interval(self.hass, self._search_later, SEARCH_EVERY, name="Home Guard speakers"))
         self._search_later()
@@ -121,6 +126,7 @@ class Guard:
 
     async def stop(self) -> None:
         """Stops the sound, and remembers the state for the next start."""
+        self._stopped = True
         self.alarm.stop()
         async_dispatcher_send(self.hass, SIGNAL_STOPPED)
         await self._store.async_save(self._to_save())
@@ -337,6 +343,17 @@ class Guard:
 
         self.entry.async_create_background_task(self.hass, search(), "Home Guard speaker search")
 
+    @callback
+    def _is_waiting_speaker(self, data: Any) -> bool:
+        return data["entity_id"] in self.player.waiting
+
+    @callback
+    def _speaker_is_back(self, event: Event[Any]) -> None:
+        """After a restart, a media player can come later than the first try to give it its own volume back."""
+        old, new = event.data["old_state"], event.data["new_state"]
+        if new and new.state != STATE_UNAVAILABLE and (old is None or old.state == STATE_UNAVAILABLE):
+            self.entry.async_create_background_task(self.hass, self.player.restore_rest(), "Home Guard speaker is back")
+
     # ---------- what the sensors say ----------
 
     @callback
@@ -409,7 +426,8 @@ class Guard:
             )
         elif state == TRIGGERED:
             order = Order(self.speakers_on(), f"alarm-{settings[CONF_ALARM_SOUND]}", settings[CONF_ALARM_VOLUME])
-        self.hass.async_create_background_task(self.player.set(order), "Home Guard sound")
+        if not self._stopped:  # a sensor that goes away while Home Assistant stops must not start the siren again
+            self.hass.async_create_background_task(self.player.set(order), "Home Guard sound")
         async_dispatcher_send(self.hass, SIGNAL_CHANGED)
 
     async def _settings_changed(self, _hass: HomeAssistant, _entry: ConfigEntry) -> None:
@@ -420,9 +438,6 @@ class Guard:
             else:
                 self.alarm.forget_sensor(id)
         self._changed()
-
-    async def _home_assistant_stops(self, _event: Event) -> None:
-        await self.stop()
 
     @callback
     def _to_save(self) -> dict[str, Any]:
